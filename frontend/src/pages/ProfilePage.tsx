@@ -1,5 +1,5 @@
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowRight,
   BriefcaseBusiness,
@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 
 type ProfileData = {
   fullName: string;
@@ -29,41 +30,73 @@ type ProfileData = {
   softSkills: string[];
 };
 
-const initialProfile: ProfileData = {
-  fullName: 'Maya Patel',
-  email: 'maya.patel@example.com',
-  phone: '+91 98765 43210',
-  location: 'Hyderabad, India',
-  education: 'Bachelor of Technology',
-  institution: 'University / College',
-  experience: 'Entry level',
-  targetRole: 'Data Analyst',
-  careerInterest: 'Data Analytics',
-  technicalSkills: ['SQL', 'Python', 'Excel', 'Java', 'Power BI'],
-  softSkills: ['Communication', 'Problem Solving', 'Teamwork'],
-};
+function createProfile(name: string, email: string): ProfileData {
+  return {
+    fullName: name,
+    email,
+    phone: '',
+    location: '',
+    education: '',
+    institution: '',
+    experience: 'Entry level',
+    targetRole: '',
+    careerInterest: '',
+    technicalSkills: [],
+    softSkills: [],
+  };
+}
 
 export default function ProfilePage() {
-  const [profile, setProfile] = useState<ProfileData>(initialProfile);
-  const [originalProfile, setOriginalProfile] = useState<ProfileData>(initialProfile);
+  const { user } = useAuth();
+
+  const authenticatedName = user?.name?.trim() || '';
+  const authenticatedEmail = user?.email || '';
+
+  const [profile, setProfile] = useState<ProfileData>(() =>
+    createProfile(authenticatedName, authenticatedEmail)
+  );
+  const [originalProfile, setOriginalProfile] = useState<ProfileData>(() =>
+    createProfile(authenticatedName, authenticatedEmail)
+  );
   const [editing, setEditing] = useState(false);
   const [saved, setSaved] = useState(false);
   const [skillInput, setSkillInput] = useState('');
-  const [skillType, setSkillType] = useState<'technicalSkills' | 'softSkills'>('technicalSkills');
+  const [skillType, setSkillType] = useState<
+    'technicalSkills' | 'softSkills'
+  >('technicalSkills');
+
+  useEffect(() => {
+    setProfile((current) => ({
+      ...current,
+      fullName: authenticatedName,
+      email: authenticatedEmail,
+    }));
+
+    setOriginalProfile((current) => ({
+      ...current,
+      fullName: authenticatedName,
+      email: authenticatedEmail,
+    }));
+  }, [authenticatedName, authenticatedEmail]);
 
   const updateField = (field: keyof ProfileData, value: string) => {
-    setProfile(current => ({ ...current, [field]: value }));
+    setProfile((current) => ({ ...current, [field]: value }));
     setSaved(false);
   };
 
   const addSkill = () => {
     const value = skillInput.trim();
 
-    if (!value || profile[skillType].some(skill => skill.toLowerCase() === value.toLowerCase())) {
+    if (
+      !value ||
+      profile[skillType].some(
+        (skill) => skill.toLowerCase() === value.toLowerCase()
+      )
+    ) {
       return;
     }
 
-    setProfile(current => ({
+    setProfile((current) => ({
       ...current,
       [skillType]: [...current[skillType], value],
     }));
@@ -72,16 +105,26 @@ export default function ProfilePage() {
     setSaved(false);
   };
 
-  const removeSkill = (type: 'technicalSkills' | 'softSkills', skill: string) => {
-    setProfile(current => ({
+  const removeSkill = (
+    type: 'technicalSkills' | 'softSkills',
+    skill: string
+  ) => {
+    setProfile((current) => ({
       ...current,
-      [type]: current[type].filter(item => item !== skill),
+      [type]: current[type].filter((item) => item !== skill),
     }));
     setSaved(false);
   };
 
   const saveProfile = () => {
-    setOriginalProfile(profile);
+    const updatedProfile = {
+      ...profile,
+      fullName: authenticatedName || profile.fullName,
+      email: authenticatedEmail || profile.email,
+    };
+
+    setProfile(updatedProfile);
+    setOriginalProfile(updatedProfile);
     setEditing(false);
     setSaved(true);
   };
@@ -94,10 +137,10 @@ export default function ProfilePage() {
   };
 
   const initials = profile.fullName
-    .split(' ')
+    .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)
-    .map(part => part[0].toUpperCase())
+    .map((part) => part[0].toUpperCase())
     .join('');
 
   return (
@@ -106,23 +149,37 @@ export default function ProfilePage() {
         <div>
           <div className="eyebrow">YOUR WORKSPACE / PROFILE</div>
           <h1>Your profile</h1>
-          <p>Manage your personal information, education and career preferences.</p>
+          <p>
+            Manage your personal information, education and career preferences.
+          </p>
         </div>
 
         <div className="profile-heading-actions">
           {editing ? (
             <>
-              <button type="button" className="btn btn-outline" onClick={cancelEditing}>
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={cancelEditing}
+              >
                 <X size={16} />
                 Cancel
               </button>
-              <button type="button" className="btn btn-amber" onClick={saveProfile}>
+              <button
+                type="button"
+                className="btn btn-amber"
+                onClick={saveProfile}
+              >
                 <Save size={16} />
                 Save changes
               </button>
             </>
           ) : (
-            <button type="button" className="btn btn-amber" onClick={() => setEditing(true)}>
+            <button
+              type="button"
+              className="btn btn-amber"
+              onClick={() => setEditing(true)}
+            >
               <Pencil size={16} />
               Edit profile
             </button>
@@ -139,13 +196,17 @@ export default function ProfilePage() {
 
       <section className="profile-identity">
         <div className="profile-identity-main">
-          <div className="profile-avatar">{initials || <UserRound size={30} />}</div>
+          <div className="profile-avatar">
+            {initials || <UserRound size={30} />}
+          </div>
           <div className="profile-identity-details">
-            <h2>{profile.fullName}</h2>
-            <span className="profile-role">{profile.targetRole}</span>
+            <h2>{profile.fullName || 'Your name'}</h2>
+            <span className="profile-role">
+              {profile.targetRole || 'Add your target role'}
+            </span>
             <span className="profile-location">
               <MapPin size={15} />
-              {profile.location}
+              {profile.location || 'Add your location'}
             </span>
           </div>
         </div>
@@ -177,8 +238,8 @@ export default function ProfilePage() {
             <span>Full name</span>
             <input
               value={profile.fullName}
-              disabled={!editing}
-              onChange={event => updateField('fullName', event.target.value)}
+              disabled
+              placeholder="Your name"
             />
           </label>
 
@@ -189,8 +250,8 @@ export default function ProfilePage() {
               <input
                 type="email"
                 value={profile.email}
-                disabled={!editing}
-                onChange={event => updateField('email', event.target.value)}
+                disabled
+                placeholder="Your email address"
               />
             </div>
           </label>
@@ -202,7 +263,10 @@ export default function ProfilePage() {
               <input
                 value={profile.phone}
                 disabled={!editing}
-                onChange={event => updateField('phone', event.target.value)}
+                placeholder="Add phone number"
+                onChange={(event) =>
+                  updateField('phone', event.target.value)
+                }
               />
             </div>
           </label>
@@ -214,7 +278,10 @@ export default function ProfilePage() {
               <input
                 value={profile.location}
                 disabled={!editing}
-                onChange={event => updateField('location', event.target.value)}
+                placeholder="Add your location"
+                onChange={(event) =>
+                  updateField('location', event.target.value)
+                }
               />
             </div>
           </label>
@@ -227,7 +294,7 @@ export default function ProfilePage() {
             <GraduationCap size={21} />
           </div>
           <div>
-            <span className="eyebrow">EDUCATION & EXPERIENCE</span>
+            <span className="eyebrow">EDUCATION &amp; EXPERIENCE</span>
             <h3>Academic background</h3>
             <p>Add your qualification and professional experience.</p>
           </div>
@@ -239,7 +306,10 @@ export default function ProfilePage() {
             <input
               value={profile.education}
               disabled={!editing}
-              onChange={event => updateField('education', event.target.value)}
+              placeholder="Add qualification"
+              onChange={(event) =>
+                updateField('education', event.target.value)
+              }
             />
           </label>
 
@@ -248,7 +318,10 @@ export default function ProfilePage() {
             <input
               value={profile.institution}
               disabled={!editing}
-              onChange={event => updateField('institution', event.target.value)}
+              placeholder="Add institution"
+              onChange={(event) =>
+                updateField('institution', event.target.value)
+              }
             />
           </label>
 
@@ -257,7 +330,9 @@ export default function ProfilePage() {
             <select
               value={profile.experience}
               disabled={!editing}
-              onChange={event => updateField('experience', event.target.value)}
+              onChange={(event) =>
+                updateField('experience', event.target.value)
+              }
             >
               <option>Entry level</option>
               <option>Less than 1 year</option>
@@ -272,7 +347,10 @@ export default function ProfilePage() {
             <input
               value={profile.careerInterest}
               disabled={!editing}
-              onChange={event => updateField('careerInterest', event.target.value)}
+              placeholder="Add career interest"
+              onChange={(event) =>
+                updateField('careerInterest', event.target.value)
+              }
             />
           </label>
         </div>
@@ -296,8 +374,11 @@ export default function ProfilePage() {
             <select
               value={profile.targetRole}
               disabled={!editing}
-              onChange={event => updateField('targetRole', event.target.value)}
+              onChange={(event) =>
+                updateField('targetRole', event.target.value)
+              }
             >
+              <option value="">Select a target role</option>
               <option>Data Analyst</option>
               <option>Business Analyst</option>
               <option>Software Developer</option>
@@ -320,39 +401,63 @@ export default function ProfilePage() {
           <div>
             <span className="eyebrow">YOUR CAPABILITIES</span>
             <h3>Skills and strengths</h3>
-            <p>Maintain the skills you want to include in your career profile.</p>
+            <p>
+              Maintain the skills you want to include in your career profile.
+            </p>
           </div>
         </div>
 
         <div className="profile-skill-group">
           <h4>Technical skills</h4>
           <div className="profile-skill-list">
-            {profile.technicalSkills.map(skill => (
-              <span className="profile-skill-tag" key={skill}>
-                {skill}
-                {editing && (
-                  <button type="button" onClick={() => removeSkill('technicalSkills', skill)} aria-label={`Remove ${skill}`}>
-                    <X size={13} />
-                  </button>
-                )}
+            {profile.technicalSkills.length ? (
+              profile.technicalSkills.map((skill) => (
+                <span className="profile-skill-tag" key={skill}>
+                  {skill}
+                  {editing && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        removeSkill('technicalSkills', skill)
+                      }
+                      aria-label={`Remove ${skill}`}
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </span>
+              ))
+            ) : (
+              <span className="profile-empty-skills">
+                No technical skills added yet.
               </span>
-            ))}
+            )}
           </div>
         </div>
 
         <div className="profile-skill-group">
           <h4>Soft skills</h4>
           <div className="profile-skill-list">
-            {profile.softSkills.map(skill => (
-              <span className="profile-skill-tag soft" key={skill}>
-                {skill}
-                {editing && (
-                  <button type="button" onClick={() => removeSkill('softSkills', skill)} aria-label={`Remove ${skill}`}>
-                    <X size={13} />
-                  </button>
-                )}
+            {profile.softSkills.length ? (
+              profile.softSkills.map((skill) => (
+                <span className="profile-skill-tag soft" key={skill}>
+                  {skill}
+                  {editing && (
+                    <button
+                      type="button"
+                      onClick={() => removeSkill('softSkills', skill)}
+                      aria-label={`Remove ${skill}`}
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </span>
+              ))
+            ) : (
+              <span className="profile-empty-skills">
+                No soft skills added yet.
               </span>
-            ))}
+            )}
           </div>
         </div>
 
@@ -360,7 +465,13 @@ export default function ProfilePage() {
           <div className="profile-add-skill">
             <select
               value={skillType}
-              onChange={event => setSkillType(event.target.value as 'technicalSkills' | 'softSkills')}
+              onChange={(event) =>
+                setSkillType(
+                  event.target.value as
+                    | 'technicalSkills'
+                    | 'softSkills'
+                )
+              }
               aria-label="Skill category"
             >
               <option value="technicalSkills">Technical skill</option>
@@ -369,15 +480,19 @@ export default function ProfilePage() {
             <input
               value={skillInput}
               placeholder="Enter a skill"
-              onChange={event => setSkillInput(event.target.value)}
-              onKeyDown={event => {
+              onChange={(event) => setSkillInput(event.target.value)}
+              onKeyDown={(event) => {
                 if (event.key === 'Enter') {
                   event.preventDefault();
                   addSkill();
                 }
               }}
             />
-            <button type="button" className="btn btn-outline" onClick={addSkill}>
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={addSkill}
+            >
               Add skill
             </button>
           </div>
@@ -388,7 +503,9 @@ export default function ProfilePage() {
         <div>
           <span className="eyebrow">KEEP YOUR PROFILE UP TO DATE</span>
           <h3>Ready to strengthen your career profile?</h3>
-          <p>Review your resume and compare your skills against your target role.</p>
+          <p>
+            Review your resume and compare your skills against your target role.
+          </p>
         </div>
         <Link to="/app/analysis" className="btn btn-amber">
           Review skill gaps

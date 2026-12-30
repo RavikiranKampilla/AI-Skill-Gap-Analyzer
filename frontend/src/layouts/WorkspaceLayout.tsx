@@ -1,3 +1,4 @@
+
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   Activity,
@@ -18,7 +19,7 @@ import {
   UserRound,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Brand from '../components/Brand';
 import { useAuth } from '../context/AuthContext';
 
@@ -48,23 +49,66 @@ export default function WorkspaceLayout({
   admin?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+
   const navigate = useNavigate();
   const { user, logout } = useAuth();
+  const profileMenuRef = useRef<HTMLDivElement>(null);
   const navigation = admin ? adminNav : nav;
 
-  const handleLogout = () => {
-    logout();
-    navigate('/login', { replace: true });
+  useEffect(() => {
+    function handlePointerDown(event: MouseEvent) {
+      if (
+        profileMenuRef.current &&
+        !profileMenuRef.current.contains(event.target as Node)
+      ) {
+        setProfileMenuOpen(false);
+      }
+    }
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setProfileMenuOpen(false);
+      }
+    }
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
+  const handleLogout = async () => {
+    if (loggingOut) return;
+
+    setLoggingOut(true);
+    setProfileMenuOpen(false);
+
+    try {
+      await logout();
+      navigate('/login', { replace: true });
+    } finally {
+      setLoggingOut(false);
+    }
   };
 
-  const initials = user?.name
-    ? user.name
-        .split(' ')
-        .map((part) => part[0])
-        .join('')
-        .slice(0, 2)
-        .toUpperCase()
-    : 'US';
+  const displayName = user?.name?.trim() || 'Account';
+  const displayEmail = user?.email || '';
+
+  const initials =
+    displayName !== 'Account'
+      ? displayName
+          .split(/\s+/)
+          .filter(Boolean)
+          .slice(0, 2)
+          .map((part) => part[0])
+          .join('')
+          .toUpperCase()
+      : 'US';
 
   return (
     <div className="workspace-shell">
@@ -105,17 +149,7 @@ export default function WorkspaceLayout({
           })}
         </nav>
 
-        <div className="sidebar-bottom">
-          <div className="help-link">
-            <CircleHelp size={17} />
-            Help & support
-          </div>
-
-          <button className="nav-link signout" onClick={handleLogout}>
-            <LogOut size={17} />
-            Sign out
-          </button>
-        </div>
+        
       </aside>
 
       {open && (
@@ -140,10 +174,57 @@ export default function WorkspaceLayout({
             {admin ? 'ADMIN WORKSPACE' : 'CAREER READINESS WORKSPACE'}
           </div>
 
-          <div className="top-user">
-            <div className="avatar">{initials}</div>
-            <span>{user?.name || 'Account'}</span>
-            <ChevronDown size={15} />
+          <div className="top-user-menu" ref={profileMenuRef}>
+            <button
+              type="button"
+              className={`top-user ${profileMenuOpen ? 'profile-menu-active' : ''}`}
+              onClick={() => setProfileMenuOpen((current) => !current)}
+              aria-expanded={profileMenuOpen}
+              aria-haspopup="menu"
+              aria-label="Open account menu"
+            >
+              <div className="avatar">{initials}</div>
+              <span>{displayName}</span>
+              <ChevronDown
+                size={15}
+                className={profileMenuOpen ? 'profile-chevron-open' : ''}
+              />
+            </button>
+
+            {profileMenuOpen && (
+              <div className="profile-dropdown" role="menu">
+                <div className="profile-dropdown-user">
+                  <div className="profile-dropdown-avatar">{initials}</div>
+                  <div className="profile-dropdown-details">
+                    <strong>{displayName}</strong>
+                    {displayEmail && <span>{displayEmail}</span>}
+                  </div>
+                </div>
+
+                <div className="profile-dropdown-divider" />
+
+                <NavLink
+                  to={admin ? '/admin' : '/app/profile'}
+                  className="profile-dropdown-link"
+                  role="menuitem"
+                  onClick={() => setProfileMenuOpen(false)}
+                >
+                  <UserRound size={17} />
+                  My profile
+                </NavLink>
+
+                <button
+                  type="button"
+                  className="profile-dropdown-logout"
+                  role="menuitem"
+                  onClick={handleLogout}
+                  disabled={loggingOut}
+                >
+                  <LogOut size={17} />
+                  {loggingOut ? 'Signing out...' : 'Sign out'}
+                </button>
+              </div>
+            )}
           </div>
         </header>
 
