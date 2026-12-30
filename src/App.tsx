@@ -1,4 +1,3 @@
-
 import { Navigate, Route, Routes } from 'react-router-dom';
 import WorkspaceLayout from './layouts/WorkspaceLayout';
 import LandingPage from './pages/LandingPage';
@@ -29,6 +28,10 @@ import {
   TermsPage,
 } from './pages/LegalPages';
 import ContactPage from './pages/ContactPage';
+import QuizPage from './pages/QuizPage';
+import RoleComparisonPage from './pages/RoleComparisonPage';
+import ReportPage from './pages/ReportPage';
+import SkillAnalyticsPage from './pages/SkillAnalyticsPage';
 
 export default function App() {
   return (
@@ -36,12 +39,10 @@ export default function App() {
       <Routes>
         <Route path="/" element={<LandingPage />} />
         <Route path="/contact" element={<ContactPage />} />
-
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
-
         <Route path="/terms" element={<TermsPage />} />
         <Route path="/privacy" element={<PrivacyPage />} />
         <Route path="/cookies" element={<CookiesPage />} />
@@ -55,6 +56,10 @@ export default function App() {
             <Route path="history" element={<HistoryPage />} />
             <Route path="progress" element={<ProgressPage />} />
             <Route path="profile" element={<ProfilePage />} />
+            <Route path="quiz" element={<QuizPage />} />
+            <Route path="compare" element={<RoleComparisonPage />} />
+            <Route path="report" element={<ReportPage />} />
+            <Route path="analytics" element={<SkillAnalyticsPage />} />
           </Route>
         </Route>
 

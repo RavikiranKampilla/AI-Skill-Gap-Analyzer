@@ -1,13 +1,16 @@
-
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   Activity,
+  BarChart3,
   BookOpen,
   BriefcaseBusiness,
   ChartNoAxesCombined,
   ChevronDown,
   CircleHelp,
+  ClipboardCheck,
+  FileDown,
   FileText,
+  GitCompareArrows,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -23,8 +26,12 @@ const nav = [
   { label: 'Overview', to: '/app', icon: LayoutDashboard, end: true },
   { label: 'Resume', to: '/app/resume', icon: FileText },
   { label: 'Role & gap', to: '/app/analysis', icon: BriefcaseBusiness },
+  { label: 'Skill assessment', to: '/app/quiz', icon: ClipboardCheck },
+  { label: 'Role comparison', to: '/app/compare', icon: GitCompareArrows },
   { label: 'Learning', to: '/app/learning', icon: BookOpen },
   { label: 'Progress', to: '/app/progress', icon: ChartNoAxesCombined },
+  { label: 'Skill analytics', to: '/app/analytics', icon: BarChart3 },
+  { label: 'Reports', to: '/app/report', icon: FileDown },
   { label: 'Profile', to: '/app/profile', icon: UserRound },
 ];
 
@@ -43,7 +50,6 @@ export default function WorkspaceLayout({
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
   const { user, logout } = useAuth();
-
   const navigation = admin ? adminNav : nav;
 
   const handleLogout = () => {
