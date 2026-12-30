@@ -1,4 +1,5 @@
-import { FormEvent, useState } from 'react';
+import { useState } from 'react';
+import type { FormEvent } from 'react';
 import { ArrowLeft, ArrowRight, Mail, MessageCircle } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import Brand from '../components/Brand';
