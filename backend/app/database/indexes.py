@@ -29,14 +29,21 @@ async def ensure_indexes(db: AsyncDatabase) -> None:
 
     await db[Collections.JOB_ROLES].create_index([("slug", ASCENDING)], unique=True, name="uq_job_roles_slug")
     await db[Collections.JOB_ROLES].create_index([("category", ASCENDING)], name="idx_job_roles_category")
+    await db[Collections.JOB_ROLES].create_index(
+        [("experience_level", ASCENDING)], name="idx_job_roles_experience_level"
+    )
 
     await db[Collections.SKILLS].create_index(
         [("normalized_name", ASCENDING)], unique=True, name="uq_skills_normalized_name"
     )
     await db[Collections.SKILLS].create_index([("category", ASCENDING)], name="idx_skills_category")
+    await db[Collections.SKILLS].create_index([("aliases", ASCENDING)], name="idx_skills_aliases")
 
     await db[Collections.SKILL_ASSESSMENTS].create_index(
         [("job_role_id", ASCENDING), ("difficulty", ASCENDING)], name="idx_assessments_role_difficulty"
+    )
+    await db[Collections.SKILL_ASSESSMENTS].create_index(
+        [("slug", ASCENDING)], unique=True, sparse=True, name="uq_assessments_slug"
     )
 
     await db[Collections.SKILL_GAP_ANALYSES].create_index(
@@ -51,6 +58,9 @@ async def ensure_indexes(db: AsyncDatabase) -> None:
 
     await db[Collections.COURSES].create_index([("skill_tags", ASCENDING)], name="idx_courses_skill_tags")
     await db[Collections.COURSES].create_index([("difficulty", ASCENDING)], name="idx_courses_difficulty")
+    await db[Collections.COURSES].create_index(
+        [("slug", ASCENDING)], unique=True, sparse=True, name="uq_courses_slug"
+    )
 
     await db[Collections.PROGRESS_RECORDS].create_index(
         [("user_id", ASCENDING), ("skill_name", ASCENDING)], name="idx_progress_user_skill"
