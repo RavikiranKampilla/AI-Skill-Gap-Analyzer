@@ -1,0 +1,1 @@
+export default function ProgressBar({ value, tone = 'amber' }: { value: number; tone?: 'amber' | 'dark' }) { return <div className="progress-track"><div className={`progress-fill ${tone}`} style={{ width: `${Math.max(0, Math.min(value, 100))}%` }} /></div>; }
