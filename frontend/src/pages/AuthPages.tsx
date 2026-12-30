@@ -8,32 +8,33 @@ import {
   EyeOff,
   LockKeyhole,
   Mail,
-  Github,
 } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import Brand from '../components/Brand';
 import { useAuth } from '../context/AuthContext';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '');
-
-type OAuthProvider = 'google' | 'github';
-
-function startOAuth(
-  provider: OAuthProvider,
-  setMessage: (message: string) => void
-) {
-  if (!API_BASE_URL) {
-    setMessage(
-      'Social sign-in is not connected yet. Please try again when the backend is configured.'
-    );
-    return;
-  }
-
-  window.location.assign(`${API_BASE_URL}/api/auth/oauth/${provider}`);
-}
-
 function SocialSignIn({ mode }: { mode: 'login' | 'register' }) {
   const [message, setMessage] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const navigate = useNavigate();
+  const { loginWithGoogle } = useAuth();
+
+  async function handleGoogleSignIn() {
+    setMessage('');
+    setSubmitting(true);
+    try {
+      const user = await loginWithGoogle();
+      navigate(user.role === 'ADMIN' ? '/admin' : '/app', { replace: true });
+    } catch (err) {
+      setMessage(
+        err instanceof Error
+          ? err.message
+          : 'Unable to sign in with Google. Please try again.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   return (
     <div className="social-auth">
@@ -41,24 +42,16 @@ function SocialSignIn({ mode }: { mode: 'login' | 'register' }) {
         <button
           type="button"
           className="social-auth-button"
-          onClick={() => startOAuth('google', setMessage)}
+          onClick={handleGoogleSignIn}
+          disabled={submitting}
         >
           <span className="google-g" aria-hidden="true">G</span>
-          Continue with Google
-        </button>
-
-        <button
-          type="button"
-          className="social-auth-button"
-          onClick={() => startOAuth('github', setMessage)}
-        >
-          <Github size={19} />
-          Continue with GitHub
+          {submitting ? 'Connecting to Google...' : 'Continue with Google'}
         </button>
       </div>
 
       {message && (
-        <p className="social-auth-message" role="status">
+        <p className="social-auth-message" role="alert">
           {message}
         </p>
       )}
@@ -370,7 +363,29 @@ export function RegisterPage() {
 }
 
 export function ForgotPasswordPage() {
+  const [email, setEmail] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [sent, setSent] = useState(false);
+  const { requestPasswordReset } = useAuth();
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError('');
+    setSubmitting(true);
+    try {
+      await requestPasswordReset(email.trim());
+      setSent(true);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to send reset email. Please try again.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   return (
     <AuthFrame mode="ACCOUNT RECOVERY">
@@ -401,12 +416,7 @@ export function ForgotPasswordPage() {
           </button>
         </div>
       ) : (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            setSent(true);
-          }}
-        >
+        <form onSubmit={submit}>
           <label htmlFor="forgot-email">Email address</label>
 
           <div className="field-icon">
@@ -415,12 +425,22 @@ export function ForgotPasswordPage() {
               id="forgot-email"
               type="email"
               placeholder="you@example.com"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              autoComplete="email"
               required
             />
           </div>
 
-          <button className="btn btn-amber btn-full" type="submit">
-            Send reset link <ArrowRight size={17} />
+          {error && (
+            <p className="auth-error-message" role="alert">
+              {error}
+            </p>
+          )}
+
+          <button className="btn btn-amber btn-full" type="submit" disabled={submitting}>
+            {submitting ? 'Sending link...' : 'Send reset link'}
+            {!submitting && <ArrowRight size={17} />}
           </button>
         </form>
       )}
@@ -440,7 +460,40 @@ export function ForgotPasswordPage() {
 
 export function ResetPasswordPage() {
   const [show, setShow] = useState(false);
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
+  const [searchParams] = useSearchParams();
+  const { confirmPasswordReset } = useAuth();
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError('');
+    const oobCode = searchParams.get('oobCode');
+    if (!oobCode) {
+      setError('Password reset code is missing from this link.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await confirmPasswordReset(oobCode, password);
+      setDone(true);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to update password. Please try again.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   return (
     <AuthFrame mode="ACCOUNT RECOVERY">
@@ -459,12 +512,7 @@ export function ResetPasswordPage() {
           </Link>
         </div>
       ) : (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            setDone(true);
-          }}
-        >
+        <form onSubmit={submit}>
           <label htmlFor="reset-password">New password</label>
 
           <div className="field-icon">
@@ -474,6 +522,9 @@ export function ResetPasswordPage() {
               type={show ? 'text' : 'password'}
               minLength={8}
               required
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              autoComplete="new-password"
               placeholder="At least 8 characters"
             />
 
@@ -494,11 +545,21 @@ export function ResetPasswordPage() {
             type="password"
             minLength={8}
             required
+            value={confirmPassword}
+            onChange={(event) => setConfirmPassword(event.target.value)}
+            autoComplete="new-password"
             placeholder="Re-enter your password"
           />
 
-          <button className="btn btn-amber btn-full" type="submit">
-            Update password <ArrowRight size={17} />
+          {error && (
+            <p className="auth-error-message" role="alert">
+              {error}
+            </p>
+          )}
+
+          <button className="btn btn-amber btn-full" type="submit" disabled={submitting}>
+            {submitting ? 'Updating password...' : 'Update password'}
+            {!submitting && <ArrowRight size={17} />}
           </button>
         </form>
       )}
