@@ -87,9 +87,13 @@ async def verify_firebase_id_token(
             "Firebase authentication token has been revoked.",
             errors={"code": "TOKEN_REVOKED", "reason": "firebase_token_revoked"},
         ) from exc
+    except firebase_auth.CertificateFetchError as exc:
+        logger.error("Failed to fetch Firebase signing certificates: %s", exc.__class__.__name__)
+        raise ServiceUnavailableError(
+            "Authentication service is temporarily unavailable. Please try again."
+        ) from exc
     except (
         firebase_auth.InvalidIdTokenError,
-        firebase_auth.CertificateFetchError,
         ValueError,
     ) as exc:
         raise UnauthorizedError("Invalid Firebase authentication token.") from exc

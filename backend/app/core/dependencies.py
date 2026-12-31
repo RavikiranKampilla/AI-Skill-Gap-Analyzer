@@ -93,7 +93,9 @@ async def _authenticate_request(
     if settings.effective_email_verification_required and not identity.email_verified:
         raise ForbiddenError("Please verify your email address before continuing.")
 
-    session_id = request.cookies.get(settings.session_cookie_name) or request.headers.get("X-Session-ID")
+    # Prefer explicit X-Session-ID header from the active tab so a stale browser cookie
+    # from a previous session cannot shadow a freshly established session.
+    session_id = request.headers.get("X-Session-ID") or request.cookies.get(settings.session_cookie_name)
     if not session_id:
         raise UnauthorizedError(
             "Session is missing or expired. Please log in again.",

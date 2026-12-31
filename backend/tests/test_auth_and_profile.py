@@ -597,3 +597,51 @@ def test_legacy_oauth_and_password_endpoints_removed(auth_client: TestClient) ->
         "/api/v1/auth/refresh",
     ):
         assert auth_client.post(path, json={}).status_code == 404
+
+
+def test_valid_session_header_not_shadowed_by_stale_cookie(
+    auth_client: TestClient,
+    token_map: dict[str, FirebaseIdentity],
+) -> None:
+    session = _create_session(
+        auth_client,
+        token_map,
+        token="stale-cookie-tok",
+        uid="stale-cookie-uid",
+        email="stale@example.com",
+    )
+    valid_sid = session["session"]["session_id"]
+
+    # Simulate a browser carrying an old/revoked session_id cookie alongside a fresh X-Session-ID.
+    headers = {
+        "Authorization": "Bearer stale-cookie-tok",
+        "X-Session-ID": valid_sid,
+        "Cookie": "session_id=revoked_or_expired_cookie",
+    }
+    me = auth_client.get("/api/v1/auth/me", headers=headers)
+    assert me.status_code == 200
+    assert me.json()["data"]["email"] == "stale@example.com"
+
+    # When only the stale cookie is sent (no valid X-Session-ID), access is still rejected.
+    only_stale = auth_client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": "Bearer stale-cookie-tok", "Cookie": "session_id=revoked_or_expired_cookie"},
+    )
+    assert only_stale.status_code == 401
+    assert only_stale.json()["errors"]["code"] == "SESSION_REVOKED"
+
+
+@pytest.mark.asyncio
+async def test_firebase_certificate_fetch_error_returns_503() -> None:
+    from app.core.exceptions import ServiceUnavailableError
+
+    with (
+        patch.object(firebase_service, "initialize_firebase", return_value=True),
+        patch.object(
+            firebase_service.firebase_auth,
+            "verify_id_token",
+            side_effect=firebase_service.firebase_auth.CertificateFetchError("upstream timeout", None),
+        ),
+    ):
+        with pytest.raises(ServiceUnavailableError):
+            await firebase_service.verify_firebase_id_token("some-token")
