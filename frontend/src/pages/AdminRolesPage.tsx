@@ -1,535 +1,460 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { BriefcaseBusiness, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { api, type JobRole, type RoleSkillRequirement } from '../services/api';
+import { EmptyPanel, ErrorNotice, LoadingPanel, SuccessNotice } from '../components/ApiState';
 
-import { useMemo, useState } from 'react';
-import {
-  BriefcaseBusiness,
-  Search,
-  Plus,
-  MoreHorizontal,
-  Pencil,
-  Trash2,
-  Users,
-  X,
-  Check,
-  ChevronDown,
-  Layers3,
-  Clock3,
-} from 'lucide-react';
-
-type Role = {
-  id: number;
-  title: string;
-  category: string;
-  level: string;
-  skills: string[];
-  users: number;
-  status: 'Published' | 'Draft';
-  updated: string;
-};
-
-const initialRoles: Role[] = [
-  {
-    id: 1,
-    title: 'Data Analyst',
-    category: 'Data & Analytics',
-    level: 'Entry level',
-    skills: ['SQL', 'Excel', 'Power BI', 'Python'],
-    users: 86,
-    status: 'Published',
-    updated: 'Dec 24, 2026',
-  },
-  {
-    id: 2,
-    title: 'Frontend Developer',
-    category: 'Software Development',
-    level: 'Entry level',
-    skills: ['React', 'JavaScript', 'HTML', 'CSS'],
-    users: 64,
-    status: 'Published',
-    updated: 'Dec 22, 2026',
-  },
-  {
-    id: 3,
-    title: 'Backend Developer',
-    category: 'Software Development',
-    level: 'Intermediate',
-    skills: ['Java', 'Spring Boot', 'SQL', 'REST API'],
-    users: 42,
-    status: 'Published',
-    updated: 'Dec 20, 2026',
-  },
-  {
-    id: 4,
-    title: 'DevOps Engineer',
-    category: 'Cloud & Infrastructure',
-    level: 'Entry level',
-    skills: ['Linux', 'Docker', 'AWS', 'Git'],
-    users: 31,
-    status: 'Published',
-    updated: 'Dec 18, 2026',
-  },
-  {
-    id: 5,
-    title: 'UI/UX Designer',
-    category: 'Design',
-    level: 'Entry level',
-    skills: ['Figma', 'Wireframing', 'Prototyping'],
-    users: 19,
-    status: 'Draft',
-    updated: 'Dec 16, 2026',
-  },
-  {
-    id: 6,
-    title: 'Data Engineer',
-    category: 'Data & Analytics',
-    level: 'Intermediate',
-    skills: ['Python', 'Spark', 'SQL', 'AWS'],
-    users: 27,
-    status: 'Published',
-    updated: 'Dec 14, 2026',
-  },
+const ROLE_CATEGORIES = [
+  'Software Engineering',
+  'Backend Development',
+  'Frontend Development',
+  'Full-Stack Development',
+  'Data Science',
+  'AI & Machine Learning',
+  'Cloud & DevOps',
 ];
 
-const emptyForm = {
-  title: '',
-  category: 'Software Development',
-  level: 'Entry level',
-  skills: '',
-  status: 'Published' as 'Published' | 'Draft',
-};
+const PROFICIENCY_LEVELS: Array<RoleSkillRequirement['proficiency_level']> = [
+  'beginner',
+  'intermediate',
+  'advanced',
+  'expert',
+];
+
+function emptySkillRow(defaultLevel: RoleSkillRequirement['proficiency_level'], defaultWeight: number): RoleSkillRequirement {
+  return { skill_name: '', proficiency_level: defaultLevel, importance_weight: defaultWeight };
+}
 
 export default function AdminRolesPage() {
-  const [roles, setRoles] = useState(initialRoles);
+  const [roles, setRoles] = useState<JobRole[]>([]);
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState('All roles');
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editingId, setEditingId] = useState<number | null>(null);
-  const [menuId, setMenuId] = useState<number | null>(null);
-  const [form, setForm] = useState(emptyForm);
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
 
-  const filteredRoles = useMemo(() => {
-    const query = search.toLowerCase().trim();
+  const [editing, setEditing] = useState<JobRole | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [category, setCategory] = useState('Backend Development');
+  const [experienceLevel, setExperienceLevel] = useState<'entry' | 'mid' | 'senior'>('entry');
+  const [description, setDescription] = useState('');
+  const [requiredRows, setRequiredRows] = useState<RoleSkillRequirement[]>([
+    emptySkillRow('intermediate', 4),
+  ]);
+  const [preferredRows, setPreferredRows] = useState<RoleSkillRequirement[]>([]);
 
+  async function loadRoles() {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await api.listJobRoles({ pageSize: 100 });
+      setRoles(res.data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load job roles.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadRoles();
+  }, []);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
     return roles.filter((role) => {
-      const matchesSearch =
-        role.title.toLowerCase().includes(query) ||
-        role.category.toLowerCase().includes(query) ||
-        role.skills.some((skill) => skill.toLowerCase().includes(query));
-
-      const matchesFilter =
-        filter === 'All roles' ||
-        (filter === 'Published' && role.status === 'Published') ||
-        (filter === 'Drafts' && role.status === 'Draft');
-
-      return matchesSearch && matchesFilter;
+      const matchesCat = !categoryFilter || role.category === categoryFilter;
+      const matchesQ =
+        !q ||
+        role.name.toLowerCase().includes(q) ||
+        role.category.toLowerCase().includes(q) ||
+        role.required_skills.some((s) => s.skill_name.toLowerCase().includes(q)) ||
+        role.preferred_skills.some((s) => s.skill_name.toLowerCase().includes(q));
+      return matchesCat && matchesQ;
     });
-  }, [roles, search, filter]);
+  }, [roles, search, categoryFilter]);
 
-  const publishedCount = roles.filter(
-    (role) => role.status === 'Published'
-  ).length;
-
-  const totalUsers = roles.reduce((sum, role) => sum + role.users, 0);
-
-  const openAddModal = () => {
-    setEditingId(null);
-    setForm(emptyForm);
+  function openCreate() {
+    setEditing(null);
+    setName('');
+    setCategory('Backend Development');
+    setExperienceLevel('entry');
+    setDescription('');
+    setRequiredRows([emptySkillRow('intermediate', 4)]);
+    setPreferredRows([]);
+    setFormOpen(true);
     setError('');
-    setModalOpen(true);
-  };
+  }
 
-  const openEditModal = (role: Role) => {
-    setEditingId(role.id);
-    setForm({
-      title: role.title,
-      category: role.category,
-      level: role.level,
-      skills: role.skills.join(', '),
-      status: role.status,
-    });
+  function openEdit(role: JobRole) {
+    setEditing(role);
+    setName(role.name);
+    setCategory(role.category);
+    setExperienceLevel(role.experience_level);
+    setDescription(role.description);
+    setRequiredRows(
+      role.required_skills.length > 0
+        ? role.required_skills.map((s) => ({
+            skill_name: s.skill_name,
+            proficiency_level: s.proficiency_level,
+            importance_weight: s.importance_weight,
+          }))
+        : [emptySkillRow('intermediate', 4)]
+    );
+    setPreferredRows(
+      role.preferred_skills.map((s) => ({
+        skill_name: s.skill_name,
+        proficiency_level: s.proficiency_level,
+        importance_weight: s.importance_weight,
+      }))
+    );
+    setFormOpen(true);
     setError('');
-    setMenuId(null);
-    setModalOpen(true);
-  };
+  }
 
-  const saveRole = () => {
-    if (!form.title.trim() || !form.skills.trim()) {
-      setError('Please enter a role title and at least one skill.');
+  function updateRow(
+    list: 'required' | 'preferred',
+    idx: number,
+    patch: Partial<RoleSkillRequirement>
+  ) {
+    const setter = list === 'required' ? setRequiredRows : setPreferredRows;
+    setter((prev) => prev.map((row, i) => (i === idx ? { ...row, ...patch } : row)));
+  }
+
+  function removeRow(list: 'required' | 'preferred', idx: number) {
+    const setter = list === 'required' ? setRequiredRows : setPreferredRows;
+    setter((prev) => prev.filter((_, i) => i !== idx));
+  }
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    const required_skills = requiredRows
+      .filter((r) => r.skill_name.trim())
+      .map((r) => ({
+        skill_name: r.skill_name.trim(),
+        proficiency_level: r.proficiency_level,
+        importance_weight: Math.min(5, Math.max(1, Number(r.importance_weight) || 3)),
+      }));
+    const preferred_skills = preferredRows
+      .filter((r) => r.skill_name.trim())
+      .map((r) => ({
+        skill_name: r.skill_name.trim(),
+        proficiency_level: r.proficiency_level,
+        importance_weight: Math.min(5, Math.max(1, Number(r.importance_weight) || 2)),
+      }));
+
+    if (required_skills.length === 0) {
+      setError('Add at least one required skill with a skill name.');
       return;
     }
 
-    const skills = form.skills
-      .split(',')
-      .map((skill) => skill.trim())
-      .filter(Boolean);
-
-    if (editingId !== null) {
-      setRoles((current) =>
-        current.map((role) =>
-          role.id === editingId
-            ? {
-                ...role,
-                title: form.title.trim(),
-                category: form.category,
-                level: form.level,
-                skills,
-                status: form.status,
-                updated: 'Today',
-              }
-            : role
-        )
-      );
-    } else {
-      setRoles((current) => [
-        {
-          id: Math.max(0, ...current.map((role) => role.id)) + 1,
-          title: form.title.trim(),
-          category: form.category,
-          level: form.level,
-          skills,
-          users: 0,
-          status: form.status,
-          updated: 'Today',
-        },
-        ...current,
-      ]);
-    }
-
-    setModalOpen(false);
-    setForm(emptyForm);
+    setSaving(true);
     setError('');
-  };
-
-  const deleteRole = (id: number) => {
-    const role = roles.find((item) => item.id === id);
-    if (!role) return;
-
-    if (window.confirm(`Delete "${role.title}" from the role catalog?`)) {
-      setRoles((current) => current.filter((item) => item.id !== id));
-      setMenuId(null);
+    setSuccess('');
+    try {
+      const payload = {
+        name: name.trim(),
+        category,
+        experience_level: experienceLevel,
+        description: description.trim(),
+        required_skills,
+        preferred_skills,
+      };
+      if (editing) {
+        await api.updateJobRole(editing.id, payload);
+        setSuccess('Job role updated.');
+      } else {
+        await api.createJobRole(payload);
+        setSuccess('Job role created.');
+      }
+      setFormOpen(false);
+      await loadRoles();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save job role.');
+    } finally {
+      setSaving(false);
     }
-  };
+  }
+
+  async function handleDelete(role: JobRole) {
+    if (!window.confirm(`Delete job role "${role.name}"?`)) return;
+    setError('');
+    setSuccess('');
+    try {
+      await api.deleteJobRole(role.id);
+      setRoles((prev) => prev.filter((r) => r.id !== role.id));
+      setSuccess(`Deleted "${role.name}".`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to delete job role.');
+    }
+  }
+
+  function renderSkillRows(list: 'required' | 'preferred', rows: RoleSkillRequirement[]) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        {rows.length === 0 && (
+          <p className="muted" style={{ margin: 0 }}>
+            No {list} skills added yet.
+          </p>
+        )}
+        {rows.map((row, idx) => (
+          <div
+            key={idx}
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'minmax(140px, 2fr) minmax(115px, 1fr) 82px auto',
+              gap: '8px',
+              alignItems: 'center',
+            }}
+          >
+            <input
+              className="admin-input"
+              placeholder="Skill name (e.g. FastAPI)"
+              value={row.skill_name}
+              onChange={(e) => updateRow(list, idx, { skill_name: e.target.value })}
+            />
+            <select
+              className="admin-input"
+              value={row.proficiency_level}
+              onChange={(e) =>
+                updateRow(list, idx, {
+                  proficiency_level: e.target.value as RoleSkillRequirement['proficiency_level'],
+                })
+              }
+            >
+              {PROFICIENCY_LEVELS.map((lvl) => (
+                <option key={lvl} value={lvl}>
+                  {lvl}
+                </option>
+              ))}
+            </select>
+            <select
+              className="admin-input"
+              value={row.importance_weight}
+              onChange={(e) =>
+                updateRow(list, idx, { importance_weight: Number(e.target.value) })
+              }
+              aria-label="Importance weight"
+            >
+              {[1, 2, 3, 4, 5].map((w) => (
+                <option key={w} value={w}>
+                  Wt {w}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn btn-outline btn-small"
+              onClick={() => removeRow(list, idx)}
+              aria-label={`Remove ${list} skill`}
+            >
+              <Trash2 size={13} />
+            </button>
+          </div>
+        ))}
+      </div>
+    );
+  }
 
   return (
-    <div className="admin-roles-page">
-      <div className="admin-roles-heading">
+    <div>
+      <div className="page-heading">
         <div>
-          <div className="admin-eyebrow">ADMINISTRATION / ROLE CATALOG</div>
-          <h1>Role catalog</h1>
-          <p>
-            Manage career roles, required skills, and the role definitions
-            available to members.
-          </p>
+          <div className="eyebrow">ADMINISTRATION / JOB ROLES</div>
+          <h1>Job role management</h1>
+          <p>Create, edit, and delete career roles along with required/preferred skills, proficiency levels, and weights.</p>
         </div>
-        <button className="admin-primary-button" onClick={openAddModal}>
-          <Plus size={18} />
-          Add new role
+        <button type="button" className="btn btn-amber" onClick={openCreate}>
+          <Plus size={16} /> Add job role
         </button>
       </div>
 
-      <div className="admin-role-stats">
-        <div className="admin-role-stat">
-          <div className="admin-role-stat-icon">
-            <BriefcaseBusiness size={20} />
+      {error && <ErrorNotice message={error} />}
+      {success && <SuccessNotice message={success} />}
+
+      {formOpen && (
+        <section className="panel" style={{ marginBottom: '18px' }}>
+          <div className="panel-heading">
+            <h3>{editing ? `Edit: ${editing.name}` : 'Create job role'}</h3>
+            <button type="button" className="icon-btn" onClick={() => setFormOpen(false)} aria-label="Close form">
+              <X size={18} />
+            </button>
           </div>
-          <div>
-            <span>Total roles</span>
-            <strong>{roles.length}</strong>
-            <small>In the catalog</small>
-          </div>
-        </div>
-
-        <div className="admin-role-stat">
-          <div className="admin-role-stat-icon">
-            <Layers3 size={20} />
-          </div>
-          <div>
-            <span>Published roles</span>
-            <strong>{publishedCount}</strong>
-            <small>Available for analysis</small>
-          </div>
-        </div>
-
-        <div className="admin-role-stat">
-          <div className="admin-role-stat-icon">
-            <Users size={20} />
-          </div>
-          <div>
-            <span>Role selections</span>
-            <strong>{totalUsers}</strong>
-            <small>Across listed roles</small>
-          </div>
-        </div>
-      </div>
-
-      <section className="admin-role-panel">
-        <div className="admin-role-toolbar">
-          <div>
-            <h2>All career roles</h2>
-            <p>Review and maintain the platform's role definitions.</p>
-          </div>
-
-          <div className="admin-role-controls">
-            <div className="admin-role-search">
-              <Search size={17} />
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search roles or skills"
-              />
-              {search && (
-                <button onClick={() => setSearch('')} aria-label="Clear search">
-                  <X size={15} />
-                </button>
-              )}
-            </div>
-
-            <div className="admin-role-filter">
-              <select
-                value={filter}
-                onChange={(event) => setFilter(event.target.value)}
-              >
-                <option>All roles</option>
-                <option>Published</option>
-                <option>Drafts</option>
-              </select>
-              <ChevronDown size={15} />
-            </div>
-          </div>
-        </div>
-
-        <div className="admin-role-table-wrap">
-          <table className="admin-role-table">
-            <thead>
-              <tr>
-                <th>ROLE</th>
-                <th>CATEGORY</th>
-                <th>REQUIRED SKILLS</th>
-                <th>LEVEL</th>
-                <th>MEMBERS</th>
-                <th>STATUS</th>
-                <th>UPDATED</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredRoles.map((role) => (
-                <tr key={role.id}>
-                  <td>
-                    <div className="admin-role-name">
-                      <div className="admin-role-name-icon">
-                        <BriefcaseBusiness size={17} />
-                      </div>
-                      <strong>{role.title}</strong>
-                    </div>
-                  </td>
-                  <td>
-                    <span className="admin-role-category">{role.category}</span>
-                  </td>
-                  <td>
-                    <div className="admin-role-skills">
-                      {role.skills.slice(0, 3).map((skill) => (
-                        <span key={skill}>{skill}</span>
-                      ))}
-                      {role.skills.length > 3 && (
-                        <span className="admin-role-more">
-                          +{role.skills.length - 3}
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                  <td>{role.level}</td>
-                  <td>
-                    <span className="admin-role-members">
-                      <Users size={14} />
-                      {role.users}
-                    </span>
-                  </td>
-                  <td>
-                    <span
-                      className={`admin-role-status ${
-                        role.status === 'Published' ? 'published' : 'draft'
-                      }`}
-                    >
-                      <span />
-                      {role.status}
-                    </span>
-                  </td>
-                  <td>
-                    <span className="admin-role-updated">
-                      <Clock3 size={13} />
-                      {role.updated}
-                    </span>
-                  </td>
-                  <td>
-                    <div className="admin-role-menu-wrap">
-                      <button
-                        className="admin-role-menu-button"
-                        onClick={() =>
-                          setMenuId(menuId === role.id ? null : role.id)
-                        }
-                        aria-label={`Actions for ${role.title}`}
-                      >
-                        <MoreHorizontal size={19} />
-                      </button>
-
-                      {menuId === role.id && (
-                        <div className="admin-role-menu">
-                          <button onClick={() => openEditModal(role)}>
-                            <Pencil size={15} />
-                            Edit role
-                          </button>
-                          <button
-                            className="delete"
-                            onClick={() => deleteRole(role.id)}
-                          >
-                            <Trash2 size={15} />
-                            Delete role
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-
-          {filteredRoles.length === 0 && (
-            <div className="admin-role-empty">
-              <Search size={25} />
-              <strong>No roles found</strong>
-              <span>Try another search or change the status filter.</span>
-            </div>
-          )}
-        </div>
-
-        <div className="admin-role-table-footer">
-          <span>
-            Showing {filteredRoles.length} of {roles.length} roles
-          </span>
-          <span>Role catalog · Sample data</span>
-        </div>
-      </section>
-
-      {modalOpen && (
-        <div
-          className="admin-role-modal-backdrop"
-          onClick={() => setModalOpen(false)}
-        >
-          <section
-            className="admin-role-modal"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="admin-role-modal-heading">
-              <div>
-                <span>ROLE MANAGEMENT</span>
-                <h2>{editingId !== null ? 'Edit role' : 'Create a role'}</h2>
-                <p>
-                  Define the role and skills used for career gap analysis.
-                </p>
-              </div>
-              <button
-                onClick={() => setModalOpen(false)}
-                aria-label="Close dialog"
-              >
-                <X size={20} />
-              </button>
-            </div>
-
-            <div className="admin-role-form">
-              <label>
-                Role title
-                <input
-                  value={form.title}
-                  onChange={(event) =>
-                    setForm({ ...form, title: event.target.value })
-                  }
-                  placeholder="e.g. Machine Learning Engineer"
-                />
+          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px' }}>
+              <label className="admin-field">
+                Role name
+                <input className="admin-input" value={name} onChange={(e) => setName(e.target.value)} required minLength={2} />
               </label>
-
-              <div className="admin-role-form-row">
-                <label>
-                  Category
-                  <select
-                    value={form.category}
-                    onChange={(event) =>
-                      setForm({ ...form, category: event.target.value })
-                    }
-                  >
-                    <option>Software Development</option>
-                    <option>Data & Analytics</option>
-                    <option>Cloud & Infrastructure</option>
-                    <option>Design</option>
-                    <option>Product & Management</option>
-                    <option>Cybersecurity</option>
-                  </select>
-                </label>
-
-                <label>
-                  Experience level
-                  <select
-                    value={form.level}
-                    onChange={(event) =>
-                      setForm({ ...form, level: event.target.value })
-                    }
-                  >
-                    <option>Entry level</option>
-                    <option>Intermediate</option>
-                    <option>Senior</option>
-                    <option>Lead</option>
-                  </select>
-                </label>
-              </div>
-
-              <label>
-                Required skills
-                <textarea
-                  value={form.skills}
-                  onChange={(event) =>
-                    setForm({ ...form, skills: event.target.value })
-                  }
-                  placeholder="Enter skills separated by commas, e.g. Python, SQL, AWS"
-                  rows={3}
-                />
-                <small>Separate each skill with a comma.</small>
-              </label>
-
-              <label>
-                Publication status
-                <select
-                  value={form.status}
-                  onChange={(event) =>
-                    setForm({
-                      ...form,
-                      status: event.target.value as 'Published' | 'Draft',
-                    })
-                  }
-                >
-                  <option value="Published">Published</option>
-                  <option value="Draft">Draft</option>
+              <label className="admin-field">
+                Category
+                <select className="admin-input" value={category} onChange={(e) => setCategory(e.target.value)}>
+                  {ROLE_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
                 </select>
               </label>
-
-              {error && <div className="admin-role-error">{error}</div>}
-
-              <div className="admin-role-modal-actions">
-                <button
-                  className="admin-role-cancel"
-                  onClick={() => setModalOpen(false)}
+              <label className="admin-field">
+                Experience level
+                <select
+                  className="admin-input"
+                  value={experienceLevel}
+                  onChange={(e) => setExperienceLevel(e.target.value as 'entry' | 'mid' | 'senior')}
                 >
-                  Cancel
-                </button>
-                <button className="admin-primary-button" onClick={saveRole}>
-                  <Check size={17} />
-                  {editingId !== null ? 'Save changes' : 'Create role'}
+                  <option value="entry">Entry</option>
+                  <option value="mid">Mid</option>
+                  <option value="senior">Senior</option>
+                </select>
+              </label>
+            </div>
+            <label className="admin-field">
+              Description
+              <textarea
+                className="admin-input"
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                required
+                minLength={10}
+              />
+            </label>
+
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                <span className="eyebrow">REQUIRED SKILLS</span>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-small"
+                  onClick={() => setRequiredRows((prev) => [...prev, emptySkillRow('intermediate', 4)])}
+                >
+                  <Plus size={13} /> Add required
                 </button>
               </div>
+              {renderSkillRows('required', requiredRows)}
             </div>
-          </section>
-        </div>
+
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                <span className="eyebrow">PREFERRED SKILLS</span>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-small"
+                  onClick={() => setPreferredRows((prev) => [...prev, emptySkillRow('beginner', 2)])}
+                >
+                  <Plus size={13} /> Add preferred
+                </button>
+              </div>
+              {renderSkillRows('preferred', preferredRows)}
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button type="submit" className="btn btn-amber" disabled={saving}>
+                {saving ? 'Saving...' : 'Save role'}
+              </button>
+              <button type="button" className="btn btn-outline" onClick={() => setFormOpen(false)}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        </section>
       )}
+
+      <section className="panel">
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '14px' }}>
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '7px',
+              border: '1px solid var(--line)',
+              borderRadius: '6px',
+              padding: '0 10px',
+              flex: 1,
+              minWidth: '200px',
+            }}
+          >
+            <Search size={15} color="#8b887e" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search roles or skills..."
+              style={{ border: 0, outline: 'none', padding: '9px 0', width: '100%', background: 'transparent' }}
+            />
+          </label>
+          <select
+            className="admin-input"
+            style={{ width: 'auto' }}
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+          >
+            <option value="">All categories</option>
+            {ROLE_CATEGORIES.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+        </div>
+
+        {loading ? (
+          <LoadingPanel text="Loading job roles..." />
+        ) : filtered.length === 0 ? (
+          <EmptyPanel
+            icon={<BriefcaseBusiness size={22} />}
+            title="No roles found"
+            description="Try clearing your filters or create a new job role."
+          />
+        ) : (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+              <thead>
+                <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: '#8b887e', fontSize: '11px' }}>
+                  <th style={{ padding: '10px 8px' }}>ROLE</th>
+                  <th style={{ padding: '10px 8px' }}>CATEGORY</th>
+                  <th style={{ padding: '10px 8px' }}>LEVEL</th>
+                  <th style={{ padding: '10px 8px' }}>SKILLS</th>
+                  <th style={{ padding: '10px 8px' }}>ACTIONS</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((role) => (
+                  <tr key={role.id} style={{ borderBottom: '1px solid #f0ede6' }}>
+                    <td style={{ padding: '11px 8px' }}>
+                      <b>{role.name}</b>
+                      <br />
+                      <small style={{ color: '#77776f' }}>{role.slug}</small>
+                    </td>
+                    <td style={{ padding: '11px 8px' }}>{role.category}</td>
+                    <td style={{ padding: '11px 8px' }}>
+                      <span className="status-pill next">{role.experience_level}</span>
+                    </td>
+                    <td style={{ padding: '11px 8px', color: '#55564f' }}>
+                      {role.required_skills.length} req · {role.preferred_skills.length} pref
+                    </td>
+                    <td style={{ padding: '11px 8px', display: 'flex', gap: '6px' }}>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-small"
+                        onClick={() => openEdit(role)}
+                        aria-label="Edit role"
+                      >
+                        <Pencil size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-small"
+                        onClick={() => void handleDelete(role)}
+                        aria-label="Delete role"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </div>
   );
 }

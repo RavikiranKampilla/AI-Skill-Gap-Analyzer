@@ -9530,3 +9530,248 @@ body{font-size:16px}
     width: min(270px, calc(100vw - 28px));
   }
 }
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Independent sidebar scrolling & dual-workspace layout */
+.sidebar {
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+  padding: 20px 14px 14px;
+  display: flex;
+  flex-direction: column;
+}
+
+.sidebar-top {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px 18px;
+}
+
+.sidebar .brand {
+  margin: 0 0 0 6px;
+}
+
+.sidebar-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding-right: 4px;
+  margin-right: -4px;
+  scrollbar-width: thin;
+  scrollbar-color: #535248 transparent;
+}
+
+.sidebar-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.sidebar-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar-scroll::-webkit-scrollbar-thumb {
+  background: #535248;
+  border-radius: 999px;
+}
+
+.sidebar-scroll::-webkit-scrollbar-thumb:hover {
+  background: #726f61;
+}
+
+.sidebar-section + .sidebar-section {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid #3a3a33;
+}
+
+.sidebar .nav-label {
+  font-size: 9px;
+  letter-spacing: 1.4px;
+  margin-bottom: 8px;
+  padding: 0 11px;
+}
+
+.nav-label-admin {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #e6b868;
+}
+
+.sidebar nav {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sidebar .nav-link {
+  height: 39px;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.sidebar-footer {
+  flex-shrink: 0;
+  margin-top: 12px;
+  padding: 12px 6px 2px;
+  border-top: 1px solid #3a3a33;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sidebar-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sidebar-avatar {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  font-size: 11px;
+}
+
+.sidebar-user-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sidebar-user-meta strong {
+  font-size: 12px;
+  color: #f8f6ef;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-user-meta span {
+  font-size: 10px;
+  color: #9e9d93;
+}
+
+.sidebar-signout {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  border: 1px solid #44443c;
+  border-radius: 6px;
+  background: transparent;
+  color: #d6d4ca;
+  padding: 7px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.sidebar-signout:hover:not(:disabled) {
+  background: #36362f;
+  color: #ffffff;
+  border-color: #5c5b50;
+}
+
+.sidebar-signout:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.workspace-main {
+  min-height: 100vh;
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+}
+
+/* Admin modal & reusable editor helpers */
+.admin-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(23, 24, 20, 0.55);
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+
+.admin-modal {
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  width: min(640px, 100%);
+  max-height: 88vh;
+  overflow-y: auto;
+  padding: 22px;
+  box-shadow: 0 20px 60px rgba(37, 38, 34, 0.25);
+}
+
+.admin-input {
+  padding: 9px 11px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--white);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 400;
+  width: 100%;
+}
+
+.admin-input:focus {
+  outline: none;
+  border-color: var(--amber);
+}
+
+.admin-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #46463e;
+}
+
+.admin-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #f3efe4;
+  color: #4a483e;
+  border: 1px solid #e5e0d3;
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+@media (max-width: 760px) {
+  .sidebar {
+    width: min(268px, 85vw);
+  }
+}
+
+@media print {
+  .sidebar-footer,
+  .sidebar-scroll {
+    display: none !important;
+  }
+}

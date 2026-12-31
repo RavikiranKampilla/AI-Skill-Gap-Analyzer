@@ -1,614 +1,289 @@
-
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
-  AlertCircle,
-  CheckCircle2,
-  CloudUpload,
+  ArrowRight,
+  Download,
+  Eye,
   FileText,
-  RefreshCw,
+  Sparkles,
   Trash2,
   Upload,
-  X,
-  ArrowRight,
-  UserRound,
-  BriefcaseBusiness,
-  GraduationCap,
-  Sparkles,
-  Pencil,
-  Plus,
-  Check,
-  Code2,
 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
+import {
+  api,
+  type ExtractedSkill,
+  type ResumeDetail,
+  type ResumeSummary,
+} from '../services/api';
+import { EmptyPanel, ErrorNotice, LoadingPanel, SuccessNotice } from '../components/ApiState';
 
-type ResumeFile = {
-  file: File;
-  uploadedAt: string;
-};
-
-type SkillGroup = {
-  category: string;
-  skills: string[];
-};
-
-const MAX_FILE_SIZE = 5 * 1024 * 1024;
-
-const INITIAL_SKILLS: SkillGroup[] = [
-  {
-    category: 'Programming languages',
-    skills: ['Java', 'Python', 'JavaScript', 'SQL'],
-  },
-  {
-    category: 'Frontend development',
-    skills: ['React', 'HTML', 'CSS', 'TypeScript'],
-  },
-  {
-    category: 'Backend development',
-    skills: ['Spring Boot', 'REST APIs', 'Node.js'],
-  },
-  {
-    category: 'Databases and tools',
-    skills: ['MongoDB', 'MySQL', 'Git', 'Postman'],
-  },
-];
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 export default function ResumePage() {
-  const inputRef = useRef<HTMLInputElement>(null);
-  const navigate = useNavigate();
-
-  const [resume, setResume] = useState<ResumeFile | null>(null);
+  const [resumes, setResumes] = useState<ResumeSummary[]>([]);
+  const [selected, setSelected] = useState<ResumeDetail | null>(null);
+  const [extractedSkills, setExtractedSkills] = useState<ExtractedSkill[]>([]);
+  const [file, setFile] = useState<File | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [uploading, setUploading] = useState(false);
+  const [extracting, setExtracting] = useState(false);
   const [error, setError] = useState('');
-  const [dragging, setDragging] = useState(false);
-  const [showResults, setShowResults] = useState(false);
-  const [editingSkills, setEditingSkills] = useState(false);
-  const [skillGroups, setSkillGroups] = useState(INITIAL_SKILLS);
-  const [newSkill, setNewSkill] = useState('');
-  const [activeCategory, setActiveCategory] = useState('Programming languages');
+  const [success, setSuccess] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null);
 
-  const formatSize = (bytes: number) =>
-    `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-
-  const handleFile = (file?: File) => {
-    if (!file) return;
-
+  async function loadResumes() {
+    setLoading(true);
     setError('');
+    try {
+      const res = await api.listResumes();
+      setResumes(res.data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load resumes.');
+    } finally {
+      setLoading(false);
+    }
+  }
 
-    const extension = file.name.split('.').pop()?.toLowerCase();
-    const validExtension = extension === 'pdf' || extension === 'docx';
+  useEffect(() => {
+    void loadResumes();
+  }, []);
 
-    if (!validExtension) {
-      setError('Please upload a valid PDF or DOCX document.');
+  async function handleUpload(event: FormEvent) {
+    event.preventDefault();
+    if (!file) {
+      setError('Select a PDF or DOCX resume file first.');
       return;
     }
-
-    if (file.size > MAX_FILE_SIZE) {
-      setError('File size must be 5 MB or less.');
-      return;
-    }
-
-    if (file.size === 0) {
-      setError('The selected file is empty. Please choose another file.');
-      return;
-    }
-
-    setResume({
-      file,
-      uploadedAt: new Date().toLocaleDateString(),
-    });
-    setShowResults(false);
-
-    if (inputRef.current) {
-      inputRef.current.value = '';
-    }
-  };
-
-  const removeResume = () => {
-    setResume(null);
-    setShowResults(false);
+    setUploading(true);
     setError('');
-
-    if (inputRef.current) {
-      inputRef.current.value = '';
+    setSuccess('');
+    setExtractedSkills([]);
+    try {
+      const res = await api.uploadResume(file);
+      setSelected(res.data);
+      setFile(null);
+      if (fileRef.current) fileRef.current.value = '';
+      setSuccess('Resume uploaded and parsed successfully.');
+      await loadResumes();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Resume upload failed.');
+    } finally {
+      setUploading(false);
     }
-  };
+  }
 
-  const addSkill = () => {
-    const value = newSkill.trim();
+  async function handleView(id: string) {
+    setError('');
+    setExtractedSkills([]);
+    try {
+      const res = await api.getResume(id);
+      setSelected(res.data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load resume details.');
+    }
+  }
 
-    if (!value) return;
+  async function handleExtract(resumeId: string) {
+    setExtracting(true);
+    setError('');
+    try {
+      const res = await api.extractSkills({ resume_id: resumeId, use_semantic: false });
+      setExtractedSkills(res.data.skills);
+      setSuccess(`Extracted ${res.data.total_skills} evidence-backed skills using ${res.data.nlp_engine}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Skill extraction failed.');
+    } finally {
+      setExtracting(false);
+    }
+  }
 
-    setSkillGroups((groups) =>
-      groups.map((group) =>
-        group.category === activeCategory &&
-        !group.skills.some((skill) => skill.toLowerCase() === value.toLowerCase())
-          ? { ...group, skills: [...group.skills, value] }
-          : group
-      )
-    );
-
-    setNewSkill('');
-  };
-
-  const removeSkill = (category: string, skillToRemove: string) => {
-    setSkillGroups((groups) =>
-      groups.map((group) =>
-        group.category === category
-          ? {
-              ...group,
-              skills: group.skills.filter((skill) => skill !== skillToRemove),
-            }
-          : group
-      )
-    );
-  };
-
-  const totalSkills = skillGroups.reduce(
-    (total, group) => total + group.skills.length,
-    0
-  );
+  async function handleDelete(id: string) {
+    setError('');
+    setSuccess('');
+    try {
+      await api.deleteResume(id);
+      if (selected?.id === id) {
+        setSelected(null);
+        setExtractedSkills([]);
+      }
+      setResumes((prev) => prev.filter((r) => r.id !== id));
+      setSuccess('Resume deleted.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete resume.');
+    }
+  }
 
   return (
-    <div className="resume-page">
+    <div>
       <div className="page-heading">
         <div>
           <div className="eyebrow">YOUR WORKSPACE / RESUME</div>
-          <h1>Resume management</h1>
-          <p>
-            Upload your resume, review your professional information and
-            organise your extracted skills.
-          </p>
+          <h1>Resume upload &amp; parsing</h1>
+          <p>Upload PDF or DOCX resumes (max 5 MB). Extract text, sections, contacts, and evidence-backed skills.</p>
         </div>
+        <Link to="/app/analysis" className="btn btn-amber">
+          Run gap analysis <ArrowRight size={16} />
+        </Link>
       </div>
 
-      <section className="resume-intro">
-        <div className="resume-intro-icon">
-          <FileText size={23} />
-        </div>
-        <div>
-          <h2>Your experience, understood.</h2>
-          <p>
-            Review your professional profile and prepare your skills for
-            career gap analysis.
-          </p>
-        </div>
-      </section>
+      {error && <ErrorNotice message={error} />}
+      {success && <SuccessNotice message={success} />}
 
-      <section className="panel resume-upload-panel">
-        <div className="resume-section-heading">
+      <section className="panel" style={{ marginBottom: '18px' }}>
+        <div className="panel-heading">
           <div>
-            <span className="eyebrow">DOCUMENT UPLOAD</span>
-            <h3>Upload your resume</h3>
-            <p>Choose the latest version of your resume to get started.</p>
+            <div className="eyebrow">UPLOAD FILE</div>
+            <h3>Add a new resume</h3>
           </div>
-          <div className="resume-format-label">PDF / DOCX</div>
+          <Upload size={18} color="#9c8a6b" />
         </div>
-
-        <input
-          ref={inputRef}
-          type="file"
-          accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-          className="resume-hidden-input"
-          onChange={(event) => handleFile(event.target.files?.[0])}
-        />
-
-        {!resume ? (
-          <div
-            className={`resume-dropzone ${dragging ? 'dragging' : ''}`}
-            onDragOver={(event) => {
-              event.preventDefault();
-              setDragging(true);
-            }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={(event) => {
-              event.preventDefault();
-              setDragging(false);
-              handleFile(event.dataTransfer.files?.[0]);
-            }}
-          >
-            <div className="resume-upload-icon">
-              <CloudUpload size={29} />
-            </div>
-            <h3>Drop your resume here</h3>
-            <p>or choose a document from your computer</p>
-            <button
-              type="button"
-              className="btn btn-amber"
-              onClick={() => inputRef.current?.click()}
-            >
-              <Upload size={16} />
-              Choose file
-            </button>
-            <span className="resume-upload-hint">
-              Supported formats: PDF and DOCX · Maximum size: 5 MB
-            </span>
-          </div>
-        ) : (
-          <div className="resume-file-card">
-            <div className="resume-file-icon">
-              <FileText size={23} />
-            </div>
-            <div className="resume-file-details">
-              <strong>{resume.file.name}</strong>
-              <span>
-                {formatSize(resume.file.size)} · Added {resume.uploadedAt}
-              </span>
-              <span className="resume-file-ready">
-                <CheckCircle2 size={14} />
-                File selected successfully
-              </span>
-            </div>
-            <div className="resume-file-actions">
-              <button
-                type="button"
-                className="resume-icon-action"
-                onClick={() => inputRef.current?.click()}
-                aria-label="Replace resume"
-                title="Replace resume"
-              >
-                <RefreshCw size={17} />
-              </button>
-              <button
-                type="button"
-                className="resume-icon-action danger"
-                onClick={removeResume}
-                aria-label="Remove resume"
-                title="Remove resume"
-              >
-                <Trash2 size={17} />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {error && (
-          <div className="resume-error">
-            <AlertCircle size={16} />
-            {error}
-            <button
-              type="button"
-              onClick={() => setError('')}
-              aria-label="Dismiss error"
-            >
-              <X size={15} />
-            </button>
-          </div>
-        )}
-
-        {resume && (
-          <div className="resume-preview-action">
-            <div>
-              <strong>Ready to review your resume?</strong>
-              <p>Open the sample parsing results interface.</p>
-            </div>
-            <button
-              type="button"
-              className="btn btn-amber"
-              onClick={() => setShowResults(true)}
-            >
-              View parsing results
-              <ArrowRight size={16} />
-            </button>
-          </div>
-        )}
+        <form onSubmit={handleUpload} style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".pdf,.docx"
+            onChange={(e) => setFile(e.target.files?.[0] || null)}
+            style={{ fontSize: '13px' }}
+          />
+          <button type="submit" className="btn btn-dark" disabled={uploading || !file}>
+            <Upload size={15} /> {uploading ? 'Uploading & parsing...' : 'Upload & parse'}
+          </button>
+        </form>
       </section>
 
-      {showResults && resume && (
-        <section className="resume-results-section">
-          <div className="resume-results-heading">
+      {loading ? (
+        <LoadingPanel text="Loading uploaded resumes..." />
+      ) : resumes.length === 0 ? (
+        <EmptyPanel
+          icon={<FileText size={24} />}
+          title="No resumes uploaded yet"
+          description="Upload a PDF or DOCX resume above to extract text and analyze your current skills."
+        />
+      ) : (
+        <section className="panel" style={{ marginBottom: '18px' }}>
+          <div className="panel-heading">
             <div>
-              <span className="eyebrow">RESUME INSIGHTS</span>
-              <h2>Parsing results</h2>
-              <p>
-                Review the information and skills presented in your
-                professional profile.
-              </p>
-            </div>
-            <span className="resume-demo-label">
-              <Sparkles size={14} />
-              Sample preview
-            </span>
-          </div>
-
-          <div className="resume-demo-notice">
-            <Sparkles size={17} />
-            <p>
-              This is illustrative sample content for the frontend preview.
-              Your actual resume information will appear here after backend
-              parsing is integrated.
-            </p>
-          </div>
-
-          <div className="resume-result-stats">
-            <div className="resume-result-stat">
-              <span className="resume-result-stat-icon">
-                <Code2 size={19} />
-              </span>
-              <div>
-                <strong>{totalSkills}</strong>
-                <span>Identified skills</span>
-              </div>
-            </div>
-            <div className="resume-result-stat">
-              <span className="resume-result-stat-icon">
-                <BriefcaseBusiness size={19} />
-              </span>
-              <div>
-                <strong>2</strong>
-                <span>Work experiences</span>
-              </div>
-            </div>
-            <div className="resume-result-stat">
-              <span className="resume-result-stat-icon">
-                <GraduationCap size={19} />
-              </span>
-              <div>
-                <strong>2</strong>
-                <span>Education entries</span>
-              </div>
+              <div className="eyebrow">LIBRARY</div>
+              <h3>Your resumes ({resumes.length})</h3>
             </div>
           </div>
-
-          <section className="panel resume-result-panel">
-            <div className="resume-result-panel-heading">
-              <div className="resume-result-title">
-                <UserRound size={19} />
-                <div>
-                  <h3>Personal information</h3>
-                  <p>Professional identity and contact details</p>
-                </div>
-              </div>
-              <span className="resume-sample-tag">Sample data</span>
-            </div>
-
-            <div className="resume-person-grid">
-              <div>
-                <span>Full name</span>
-                <strong>Alex Morgan</strong>
-              </div>
-              <div>
-                <span>Email address</span>
-                <strong>alex.morgan@example.com</strong>
-              </div>
-              <div>
-                <span>Phone number</span>
-                <strong>+91 98765 43210</strong>
-              </div>
-              <div>
-                <span>Location</span>
-                <strong>Hyderabad, India</strong>
-              </div>
-            </div>
-          </section>
-
-          <section className="panel resume-result-panel">
-            <div className="resume-result-panel-heading">
-              <div className="resume-result-title">
-                <Code2 size={19} />
-                <div>
-                  <h3>Extracted skills</h3>
-                  <p>Skills grouped by professional category</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                className="resume-edit-button"
-                onClick={() => setEditingSkills(!editingSkills)}
-              >
-                {editingSkills ? <Check size={15} /> : <Pencil size={15} />}
-                {editingSkills ? 'Done editing' : 'Edit skills'}
-              </button>
-            </div>
-
-            <div className="resume-skill-groups">
-              {skillGroups.map((group) => (
-                <div className="resume-skill-group" key={group.category}>
-                  <div className="resume-skill-group-heading">
-                    <strong>{group.category}</strong>
-                    <span>{group.skills.length} skills</span>
-                  </div>
-                  <div className="resume-result-tags">
-                    {group.skills.map((skill) => (
-                      <span className="resume-result-tag" key={skill}>
-                        {skill}
-                        {editingSkills && (
-                          <button
-                            type="button"
-                            onClick={() => removeSkill(group.category, skill)}
-                            aria-label={`Remove ${skill}`}
-                          >
-                            <X size={13} />
-                          </button>
-                        )}
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+              <thead>
+                <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: '#8b887e', fontSize: '11px' }}>
+                  <th style={{ padding: '10px 8px' }}>FILENAME</th>
+                  <th style={{ padding: '10px 8px' }}>STATUS</th>
+                  <th style={{ padding: '10px 8px' }}>WORDS</th>
+                  <th style={{ padding: '10px 8px' }}>SIZE</th>
+                  <th style={{ padding: '10px 8px' }}>UPLOADED</th>
+                  <th style={{ padding: '10px 8px' }}>ACTIONS</th>
+                </tr>
+              </thead>
+              <tbody>
+                {resumes.map((r) => (
+                  <tr key={r.id} style={{ borderBottom: '1px solid #f0ede6' }}>
+                    <td style={{ padding: '12px 8px' }}><strong>{r.original_filename}</strong></td>
+                    <td style={{ padding: '12px 8px' }}>
+                      <span className={`status-pill ${r.parse_status === 'parsed' ? 'progress' : 'missing'}`}>
+                        {r.parse_status}
                       </span>
-                    ))}
-                  </div>
-                  {editingSkills && (
-                    <div className="resume-add-skill">
+                    </td>
+                    <td style={{ padding: '12px 8px' }}>{r.word_count}</td>
+                    <td style={{ padding: '12px 8px' }}>{formatBytes(r.file_size_bytes)}</td>
+                    <td style={{ padding: '12px 8px', color: '#77776f' }}>{new Date(r.uploaded_at).toLocaleString()}</td>
+                    <td style={{ padding: '12px 8px', display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      <button type="button" className="btn btn-outline btn-small" onClick={() => void handleView(r.id)}>
+                        <Eye size={13} /> Inspect
+                      </button>
                       <button
                         type="button"
-                        className="resume-add-category"
-                        onClick={() => setActiveCategory(group.category)}
+                        className="btn btn-outline btn-small"
+                        onClick={() => void api.downloadResume(r.id, r.original_filename).catch((e) => setError(e.message))}
+                        aria-label="Download resume"
                       >
-                        {activeCategory === group.category
-                          ? 'Selected category'
-                          : 'Add to this category'}
+                        <Download size={13} />
                       </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            {editingSkills && (
-              <div className="resume-skill-input-row">
-                <input
-                  value={newSkill}
-                  onChange={(event) => setNewSkill(event.target.value)}
-                  placeholder={`Add a skill to ${activeCategory}`}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      event.preventDefault();
-                      addSkill();
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  className="btn btn-dark"
-                  onClick={addSkill}
-                >
-                  <Plus size={15} />
-                  Add skill
-                </button>
-              </div>
-            )}
-          </section>
-
-          <section className="panel resume-result-panel">
-            <div className="resume-result-panel-heading">
-              <div className="resume-result-title">
-                <BriefcaseBusiness size={19} />
-                <div>
-                  <h3>Work experience</h3>
-                  <p>Professional roles and responsibilities</p>
-                </div>
-              </div>
-              <span className="resume-sample-tag">Sample data</span>
-            </div>
-
-            <div className="resume-timeline">
-              <div className="resume-timeline-item">
-                <span className="resume-timeline-dot" />
-                <div>
-                  <h4>Junior Software Developer</h4>
-                  <strong>Tech Solutions Pvt. Ltd.</strong>
-                  <span>2024 – Present · Hyderabad</span>
-                  <p>
-                    Worked on web application development, REST API
-                    integration and database-driven application features.
-                  </p>
-                </div>
-              </div>
-              <div className="resume-timeline-item">
-                <span className="resume-timeline-dot" />
-                <div>
-                  <h4>Software Development Intern</h4>
-                  <strong>Digital Labs</strong>
-                  <span>2023 – 2024 · Remote</span>
-                  <p>
-                    Assisted with frontend development, debugging and
-                    collaborative software projects.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section className="panel resume-result-panel">
-            <div className="resume-result-panel-heading">
-              <div className="resume-result-title">
-                <GraduationCap size={19} />
-                <div>
-                  <h3>Education</h3>
-                  <p>Academic qualifications</p>
-                </div>
-              </div>
-              <span className="resume-sample-tag">Sample data</span>
-            </div>
-
-            <div className="resume-education-list">
-              <div>
-                <strong>Bachelor of Technology</strong>
-                <span>Computer Science and Engineering</span>
-                <small>2023 – 2027</small>
-              </div>
-              <div>
-                <strong>Higher Secondary Education</strong>
-                <span>Science and Mathematics</span>
-                <small>2021 – 2023</small>
-              </div>
-            </div>
-          </section>
-
-          <div className="resume-results-footer">
-            <button
-              type="button"
-              className="btn btn-dark"
-              onClick={() => setShowResults(false)}
-            >
-              Back to upload
-            </button>
-            <button
-              type="button"
-              className="btn btn-amber"
-              onClick={() => navigate('/app/analysis')}
-            >
-              Continue to skill analysis
-              <ArrowRight size={16} />
-            </button>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-small"
+                        onClick={() => void handleDelete(r.id)}
+                        aria-label="Delete resume"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </section>
       )}
 
-      {!showResults && (
-        <div className="resume-bottom-grid">
-          <section className="panel resume-info-panel">
-            <span className="eyebrow">WHAT HAPPENS NEXT</span>
-            <h3>From resume to career insights</h3>
-            <div className="resume-process-list">
-              <div className="resume-process-item">
-                <span className="resume-process-number">01</span>
-                <div>
-                  <strong>Resume processing</strong>
-                  <p>Your document is prepared for information extraction.</p>
-                </div>
-              </div>
-              <div className="resume-process-item">
-                <span className="resume-process-number">02</span>
-                <div>
-                  <strong>Skill identification</strong>
-                  <p>Technical skills and relevant experience are identified.</p>
-                </div>
-              </div>
-              <div className="resume-process-item">
-                <span className="resume-process-number">03</span>
-                <div>
-                  <strong>Career comparison</strong>
-                  <p>Your skills can be compared against a target job role.</p>
-                </div>
-              </div>
+      {selected && (
+        <section className="panel" style={{ marginBottom: '18px' }}>
+          <div className="panel-heading">
+            <div>
+              <div className="eyebrow">PARSED DOCUMENT</div>
+              <h3>{selected.original_filename}</h3>
             </div>
-          </section>
+            <button
+              type="button"
+              className="btn btn-amber btn-small"
+              onClick={() => void handleExtract(selected.id)}
+              disabled={extracting}
+            >
+              <Sparkles size={14} /> {extracting ? 'Extracting...' : 'Extract skills (NLP)'}
+            </button>
+          </div>
+          <div style={{ display: 'flex', gap: '18px', flexWrap: 'wrap', fontSize: '12px', marginBottom: '12px', color: '#55564f' }}>
+            <span><b>Words:</b> {selected.parsed_data.word_count}</span>
+            <span><b>Emails:</b> {selected.parsed_data.emails.join(', ') || 'None'}</span>
+            <span><b>Links:</b> {selected.parsed_data.links.join(', ') || 'None'}</span>
+            <span><b>Sections:</b> {Object.keys(selected.parsed_data.sections).join(', ') || 'None'}</span>
+          </div>
+          <pre
+            style={{
+              background: '#f4f1e9',
+              border: '1px solid var(--line)',
+              borderRadius: '7px',
+              padding: '14px',
+              maxHeight: '260px',
+              overflow: 'auto',
+              whiteSpace: 'pre-wrap',
+              fontSize: '12px',
+              margin: 0,
+            }}
+          >
+            {selected.extracted_text || 'No readable text was extracted (possible scanned/image PDF).'}
+          </pre>
+        </section>
+      )}
 
-          <section className="panel resume-status-panel">
-            <span className="eyebrow">RESUME STATUS</span>
-            <div className="resume-status-content">
-              <div className="resume-status-icon">
-                {resume ? (
-                  <CheckCircle2 size={24} />
-                ) : (
-                  <FileText size={24} />
-                )}
-              </div>
-              <h3>{resume ? 'Ready for preview' : 'No resume uploaded'}</h3>
-              <p>
-                {resume
-                  ? 'Your document is selected. You can open the sample parsing results.'
-                  : 'Upload a PDF or DOCX resume to begin building your career profile.'}
-              </p>
-              {!resume && (
-                <button
-                  type="button"
-                  className="btn btn-dark"
-                  onClick={() => inputRef.current?.click()}
-                >
-                  Upload resume
-                  <Upload size={15} />
-                </button>
-              )}
+      {extractedSkills.length > 0 && (
+        <section className="panel">
+          <div className="panel-heading">
+            <div>
+              <div className="eyebrow">EVIDENCE-BACKED SKILLS</div>
+              <h3>{extractedSkills.length} skills extracted</h3>
             </div>
-          </section>
-        </div>
+          </div>
+          <div className="gap-list">
+            {extractedSkills.map((skill) => (
+              <div className="gap-item" key={skill.normalized_name}>
+                <div>
+                  <b>{skill.skill_name}</b>
+                  <small>{skill.category} · {skill.match_type} match · {skill.occurrences}x</small>
+                </div>
+                <span className="status-pill progress">{skill.proficiency_level}</span>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
     </div>
   );

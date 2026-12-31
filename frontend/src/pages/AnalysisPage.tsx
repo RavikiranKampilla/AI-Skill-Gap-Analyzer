@@ -1,469 +1,402 @@
-
-import { useMemo, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowRight,
   BriefcaseBusiness,
-  Check,
-  ChevronDown,
+  Download,
   FileText,
-  Plus,
-  Search,
-  Target,
-  Upload,
-  X,
+  Sparkles,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-
-type Skill = {
-  name: string;
-  category: string;
-  current: string;
-  required: string;
-};
-
-const initialSkills: Skill[] = [
-  { name: 'SQL', category: 'Technical', current: 'Intermediate', required: 'Advanced' },
-  { name: 'Python', category: 'Technical', current: 'Advanced', required: 'Intermediate' },
-  { name: 'Excel', category: 'Technical', current: 'Advanced', required: 'Advanced' },
-  { name: 'Power BI', category: 'Technical', current: 'Beginner', required: 'Intermediate' },
-  { name: 'Tableau', category: 'Technical', current: 'Not skilled', required: 'Intermediate' },
-  { name: 'Statistics', category: 'Analytical', current: 'Beginner', required: 'Advanced' },
-  { name: 'Data visualization', category: 'Analytical', current: 'Intermediate', required: 'Advanced' },
-  { name: 'Communication', category: 'Soft skills', current: 'Intermediate', required: 'Intermediate' },
-];
-
-const roles = [
-  'Data Analyst',
-  'Software Developer',
-  'Frontend Developer',
-  'Backend Developer',
-  'Full Stack Developer',
-  'Data Engineer',
-  'DevOps Engineer',
-  'Machine Learning Engineer',
-  'Product Analyst',
-  'Business Analyst',
-];
-
-const levels = ['Not skilled', 'Beginner', 'Intermediate', 'Advanced'];
-
-function getSkillStatus(skill: Skill) {
-  const current = levels.indexOf(skill.current);
-  const required = levels.indexOf(skill.required);
-
-  if (current >= required) return 'Matched';
-  if (current >= 1) return 'Partial';
-  return 'Missing';
-}
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import {
+  api,
+  type JobRole,
+  type ResumeSummary,
+  type SkillGapAnalysis,
+} from '../services/api';
+import { EmptyPanel, ErrorNotice, LoadingPanel, SuccessNotice } from '../components/ApiState';
 
 export default function AnalysisPage() {
-  const [role, setRole] = useState('Data Analyst');
-  const [description, setDescription] = useState('');
-  const [category, setCategory] = useState('All skills');
-  const [search, setSearch] = useState('');
-  const [skills, setSkills] = useState<Skill[]>(initialSkills);
-  const [generated, setGenerated] = useState(false);
-  const [fileName, setFileName] = useState('');
+  const [roles, setRoles] = useState<JobRole[]>([]);
+  const [resumes, setResumes] = useState<ResumeSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
 
-  const matched = skills.filter(
-    skill => getSkillStatus(skill) === 'Matched'
-  ).length;
+  const [targetMode, setTargetMode] = useState<'role' | 'jd'>('role');
+  const [selectedResumeId, setSelectedResumeId] = useState('');
+  const [selectedRoleSlug, setSelectedRoleSlug] = useState('');
+  const [jobTitle, setJobTitle] = useState('');
+  const [jobDescription, setJobDescription] = useState('');
+  const [includeProfile, setIncludeProfile] = useState(true);
+  const [useSemantic, setUseSemantic] = useState(false);
+  const [analysis, setAnalysis] = useState<SkillGapAnalysis | null>(null);
 
-  const partial = skills.filter(
-    skill => getSkillStatus(skill) === 'Partial'
-  ).length;
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      setLoading(true);
+      setError('');
+      try {
+        const [rolesRes, resumesRes] = await Promise.all([
+          api.listJobRoles(),
+          api.listResumes(),
+        ]);
+        if (!active) return;
+        setRoles(rolesRes.data);
+        setResumes(resumesRes.data);
+        if (rolesRes.data.length > 0) setSelectedRoleSlug(rolesRes.data[0].slug);
+        if (resumesRes.data.length > 0) setSelectedResumeId(resumesRes.data[0].id);
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : 'Unable to load job roles or resumes.');
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+    };
+  }, []);
 
-  const missing = skills.filter(
-    skill => getSkillStatus(skill) === 'Missing'
-  ).length;
-
-  const percentage = Math.round(
-    skills.reduce((total, skill) => {
-      const current = Math.max(0, levels.indexOf(skill.current));
-      const required = Math.max(1, levels.indexOf(skill.required));
-
-      return total + Math.min(current / required, 1);
-    }, 0) / Math.max(skills.length, 1) * 100
-  );
-
-  const filteredSkills = useMemo(() => {
-    return skills.filter(skill => {
-      const matchesCategory =
-        category === 'All skills' || skill.category === category;
-
-      const matchesSearch = skill.name
-        .toLowerCase()
-        .includes(search.toLowerCase());
-
-      return matchesCategory && matchesSearch;
-    });
-  }, [skills, category, search]);
-
-  const prioritySkills = skills.filter(
-    skill => getSkillStatus(skill) !== 'Matched'
-  );
-
-  function updateSkill(name: string, value: string) {
-    setSkills(current =>
-      current.map(skill =>
-        skill.name === name
-          ? { ...skill, current: value }
-          : skill
-      )
-    );
-    setGenerated(false);
-  }
-
-  function handleFile(file?: File) {
-    if (!file) return;
-
+  async function handleAnalyze(event: FormEvent) {
+    event.preventDefault();
+    if (!selectedResumeId && !includeProfile) {
+      setError('Select an uploaded resume or include your profile skills.');
+      return;
+    }
+    setRunning(true);
     setError('');
-
-    const valid = /\.(pdf|docx)$/i.test(file.name);
-
-    if (!valid) {
-      setError('Please select a valid PDF or DOCX file.');
-      return;
+    setSuccess('');
+    try {
+      const res = await api.runSkillGap({
+        resume_id: selectedResumeId || null,
+        job_role_id: targetMode === 'role' ? selectedRoleSlug : null,
+        job_description: targetMode === 'jd' ? jobDescription : null,
+        job_title: targetMode === 'jd' ? jobTitle.trim() || 'Custom Job Description' : null,
+        include_profile_skills: includeProfile,
+        use_semantic: useSemantic,
+      });
+      setAnalysis(res.data);
+      setSuccess('Skill gap analysis completed and saved to your history.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Skill gap analysis failed.');
+    } finally {
+      setRunning(false);
     }
-
-    if (file.size > 5 * 1024 * 1024) {
-      setError('The file size must be 5 MB or less.');
-      return;
-    }
-
-    if (file.size === 0) {
-      setError('The selected file is empty.');
-      return;
-    }
-
-    setFileName(file.name);
-    setGenerated(false);
   }
 
-  function generateAnalysis() {
-    if (!role) {
-      setError('Please select a target job role.');
-      return;
-    }
+  if (loading) return <LoadingPanel text="Loading job roles and resumes..." />;
 
-    setError('');
-    setGenerated(true);
-  }
+  const selectedRole = roles.find((r) => r.slug === selectedRoleSlug);
+  const categoryChart = (analysis?.category_breakdown || []).map((c) => ({
+    name: c.category.length > 14 ? `${c.category.slice(0, 14)}…` : c.category,
+    readiness: c.readiness_percentage,
+  }));
 
   return (
-    <div className="analysis-page">
-      <div className="page-heading analysis-heading">
+    <div>
+      <div className="page-heading">
         <div>
-          <div className="eyebrow">YOUR WORKSPACE / ROLE & GAP</div>
-          <h1>Understand your skill gap</h1>
-          <p>
-            Compare your current abilities with the skills your target role requires.
-          </p>
+          <div className="eyebrow">YOUR WORKSPACE / ROLE &amp; GAP</div>
+          <h1>Skill gap analysis</h1>
+          <p>Compare your resume and profile skills against a catalog job role or a pasted job description.</p>
         </div>
-
-        <Link to="/app/history" className="btn btn-dark">
-          View history
-          <ArrowRight size={16} />
+        <Link to="/app/compare" className="btn btn-outline">
+          Compare roles <ArrowRight size={15} />
         </Link>
       </div>
 
-      <section className="panel analysis-setup">
-        <div className="analysis-section-heading">
-          <div className="analysis-section-icon">
-            <BriefcaseBusiness size={20} />
-          </div>
+      {error && <ErrorNotice message={error} />}
+      {success && <SuccessNotice message={success} />}
 
-          <div>
-            <span className="eyebrow">STEP 01 / TARGET ROLE</span>
-            <h2>Choose your career direction</h2>
-            <p>Select the role you want to work towards.</p>
-          </div>
-        </div>
-
-        <label className="analysis-label" htmlFor="target-role">
-          Target job role
-        </label>
-
-        <div className="analysis-select-wrap">
-          <select
-            id="target-role"
-            className="analysis-select"
-            value={role}
-            onChange={event => {
-              setRole(event.target.value);
-              setGenerated(false);
-            }}
-          >
-            {roles.map(item => (
-              <option key={item} value={item}>
-                {item}
-              </option>
-            ))}
-          </select>
-
-          <ChevronDown size={18} />
-        </div>
-
-        <label className="analysis-label" htmlFor="job-description">
-          Job description <span>Optional</span>
-        </label>
-
-        <textarea
-          id="job-description"
-          className="analysis-textarea"
-          value={description}
-          onChange={event => {
-            setDescription(event.target.value);
-            setGenerated(false);
-          }}
-          placeholder="Paste the job description here to compare your skills against the specific requirements..."
-          rows={5}
-        />
-
-        <div className="analysis-upload">
-          <input
-            id="job-description-file"
-            type="file"
-            accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            onChange={event => handleFile(event.target.files?.[0])}
-            hidden
-          />
-
-          <label
-            htmlFor="job-description-file"
-            className="analysis-upload-label"
-          >
-            <Upload size={18} />
-            <span>Upload job description</span>
-          </label>
-
-          {fileName && (
-            <span className="analysis-file-name">
-              <FileText size={15} />
-              {fileName}
-
-              <button
-                type="button"
-                onClick={() => setFileName('')}
-                aria-label="Remove file"
+      <section className="panel" style={{ marginBottom: '18px' }}>
+        <form onSubmit={handleAnalyze} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '14px' }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '12px', fontWeight: 700 }}>
+              Resume source
+              <select
+                value={selectedResumeId}
+                onChange={(e) => setSelectedResumeId(e.target.value)}
+                style={{ padding: '10px 12px', borderRadius: '6px', border: '1px solid var(--line)', fontSize: '13px', fontWeight: 400 }}
               >
-                <X size={15} />
-              </button>
-            </span>
-          )}
+                <option value="">No resume (use profile skills only)</option>
+                {resumes.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.original_filename} ({r.word_count} words)
+                  </option>
+                ))}
+              </select>
+            </label>
 
-          <small>PDF or DOCX · Maximum size 5 MB</small>
-        </div>
-
-        {error && (
-          <p className="analysis-error" role="alert">
-            {error}
-          </p>
-        )}
-      </section>
-
-      <section className="panel analysis-skills-panel">
-        <div className="analysis-section-heading">
-          <div className="analysis-section-icon">
-            <Target size={20} />
-          </div>
-
-          <div>
-            <span className="eyebrow">STEP 02 / SKILL ASSESSMENT</span>
-            <h2>Review your current skills</h2>
-            <p>
-              Choose the proficiency level that best describes your experience.
-            </p>
-          </div>
-        </div>
-
-        <div className="analysis-skill-toolbar">
-          <div className="analysis-search">
-            <Search size={17} />
-
-            <input
-              value={search}
-              onChange={event => setSearch(event.target.value)}
-              placeholder="Search skills..."
-              aria-label="Search skills"
-            />
-          </div>
-
-          <div className="analysis-filters">
-            {['All skills', 'Technical', 'Analytical', 'Soft skills'].map(item => (
-              <button
-                type="button"
-                key={item}
-                className={category === item ? 'selected' : ''}
-                onClick={() => setCategory(item)}
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '12px', fontWeight: 700 }}>
+              Target type
+              <select
+                value={targetMode}
+                onChange={(e) => setTargetMode(e.target.value as 'role' | 'jd')}
+                style={{ padding: '10px 12px', borderRadius: '6px', border: '1px solid var(--line)', fontSize: '13px', fontWeight: 400 }}
               >
-                {item}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="analysis-skill-table">
-          <div className="analysis-skill-table-head">
-            <span>SKILL</span>
-            <span>CATEGORY</span>
-            <span>YOUR LEVEL</span>
-            <span>REQUIRED LEVEL</span>
-            <span>STATUS</span>
+                <option value="role">Catalog job role</option>
+                <option value="jd">Custom job description</option>
+              </select>
+            </label>
           </div>
 
-          {filteredSkills.map(skill => {
-            const status = getSkillStatus(skill);
-
-            return (
-              <div className="analysis-skill-row" key={skill.name}>
-                <b>{skill.name}</b>
-
-                <span className="analysis-category">
-                  {skill.category}
-                </span>
-
+          {targetMode === 'role' ? (
+            <div>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '12px', fontWeight: 700 }}>
+                Target job role
                 <select
-                  value={skill.current}
-                  onChange={event =>
-                    updateSkill(skill.name, event.target.value)
-                  }
-                  aria-label={`${skill.name} proficiency`}
+                  value={selectedRoleSlug}
+                  onChange={(e) => setSelectedRoleSlug(e.target.value)}
+                  required
+                  style={{ padding: '10px 12px', borderRadius: '6px', border: '1px solid var(--line)', fontSize: '13px', fontWeight: 400 }}
                 >
-                  {levels.map(level => (
-                    <option key={level} value={level}>
-                      {level}
+                  {roles.map((r) => (
+                    <option key={r.id} value={r.slug}>
+                      {r.name} — {r.category} ({r.experience_level})
                     </option>
                   ))}
                 </select>
-
-                <span>{skill.required}</span>
-
-                <span className={`analysis-status ${status.toLowerCase()}`}>
-                  {status === 'Matched' && <Check size={13} />}
-                  {status}
-                </span>
-              </div>
-            );
-          })}
-
-          {filteredSkills.length === 0 && (
-            <div className="analysis-empty">
-              No matching skills found.
+              </label>
+              {selectedRole && (
+                <p className="muted" style={{ marginTop: '8px', marginBottom: 0 }}>
+                  {selectedRole.description} ({selectedRole.required_skills.length} required · {selectedRole.preferred_skills.length} preferred skills)
+                </p>
+              )}
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '12px', fontWeight: 700 }}>
+                Job title
+                <input
+                  type="text"
+                  value={jobTitle}
+                  onChange={(e) => setJobTitle(e.target.value)}
+                  placeholder="e.g., Full-Stack Engineer"
+                  style={{ padding: '10px 12px', borderRadius: '6px', border: '1px solid var(--line)', fontSize: '13px', fontWeight: 400 }}
+                />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '12px', fontWeight: 700 }}>
+                Job description
+                <textarea
+                  rows={6}
+                  value={jobDescription}
+                  onChange={(e) => setJobDescription(e.target.value)}
+                  placeholder="Paste requirements and preferred qualifications here..."
+                  required
+                  minLength={20}
+                  style={{ padding: '10px 12px', borderRadius: '6px', border: '1px solid var(--line)', fontSize: '13px', fontWeight: 400 }}
+                />
+              </label>
             </div>
           )}
-        </div>
 
-        <div className="analysis-add-skill">
-          <Plus size={16} />
-          <span>
-            Skill assessment can be refined as you add more experience.
-          </span>
-        </div>
-
-        <button
-          type="button"
-          className="btn btn-amber analysis-generate"
-          onClick={generateAnalysis}
-        >
-          Generate skill gap analysis
-          <ArrowRight size={17} />
-        </button>
-      </section>
-
-      {generated && (
-        <section className="analysis-results" aria-live="polite">
-          <div className="analysis-results-heading">
-            <div>
-              <span className="eyebrow">STEP 03 / YOUR RESULTS</span>
-              <h2>Your {role} skill gap</h2>
-              <p>
-                Based on the proficiency levels currently selected above.
-              </p>
-            </div>
-
-            <span className="analysis-generated-label">
-              <Check size={14} />
-              Analysis generated
-            </span>
+          <div style={{ display: 'flex', gap: '20px', flexWrap: 'wrap', fontSize: '12px' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '7px', cursor: 'pointer' }}>
+              <input type="checkbox" checked={includeProfile} onChange={(e) => setIncludeProfile(e.target.checked)} />
+              Include profile skills
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '7px', cursor: 'pointer' }}>
+              <input type="checkbox" checked={useSemantic} onChange={(e) => setUseSemantic(e.target.checked)} />
+              Enable semantic similarity matching (slower on first run)
+            </label>
           </div>
 
-          <div className="analysis-result-grid">
-            <div className="analysis-match-card">
-              <span className="eyebrow">OVERALL ROLE MATCH</span>
-
-              <div className="analysis-match-value">
-                {percentage}%
-              </div>
-
-              <div className="analysis-match-track">
-                <span style={{ width: `${percentage}%` }} />
-              </div>
-
-              <p>
-                Your current skill assessment matches {matched} of {skills.length} required skills.
-              </p>
-            </div>
-
-            <div className="analysis-result-stat">
-              <span className="eyebrow">MATCHED SKILLS</span>
-              <strong>{matched}</strong>
-              <small>Requirements met</small>
-            </div>
-
-            <div className="analysis-result-stat">
-              <span className="eyebrow">PARTIAL MATCHES</span>
-              <strong>{partial}</strong>
-              <small>Skills to improve</small>
-            </div>
-
-            <div className="analysis-result-stat">
-              <span className="eyebrow">MISSING SKILLS</span>
-              <strong>{missing}</strong>
-              <small>Priority areas</small>
-            </div>
-          </div>
-
-          <div className="panel analysis-priority-panel">
-            <div className="panel-heading">
-              <div>
-                <span className="eyebrow">YOUR DEVELOPMENT AREAS</span>
-                <h3>Skills that need attention</h3>
-              </div>
-
-              <Link to="/app/learning" className="subtle-link">
-                Open learning roadmap
-                <ArrowRight size={15} />
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+            <button type="submit" className="btn btn-amber" disabled={running}>
+              <BriefcaseBusiness size={15} /> {running ? 'Analyzing...' : 'Run skill gap analysis'}
+            </button>
+            {resumes.length === 0 && (
+              <Link to="/app/resume" className="btn btn-outline">
+                <FileText size={15} /> Upload a resume
               </Link>
-            </div>
-
-            {prioritySkills.map(skill => {
-              const status = getSkillStatus(skill);
-
-              return (
-                <div className="analysis-priority-row" key={skill.name}>
-                  <div>
-                    <b>{skill.name}</b>
-                    <small>
-                      {skill.current} → {skill.required}
-                    </small>
-                  </div>
-
-                  <span className={`analysis-status ${status.toLowerCase()}`}>
-                    {status}
-                  </span>
-                </div>
-              );
-            })}
-
-            {prioritySkills.length === 0 && (
-              <p className="analysis-all-matched">
-                All assessed skills meet their required levels.
-              </p>
             )}
           </div>
-        </section>
+        </form>
+      </section>
+
+      {!analysis ? (
+        <EmptyPanel
+          icon={<BriefcaseBusiness size={24} />}
+          title="No analysis generated yet"
+          description="Select a resume or profile skills and target role above to calculate your deterministic readiness and skill gap scores."
+        />
+      ) : (
+        <>
+          <section className="hero-score" style={{ marginBottom: '18px' }}>
+            <div>
+              <div className="eyebrow">ANALYSIS RESULT</div>
+              <h2>{analysis.job_role_name}</h2>
+              <p>
+                Required match: {analysis.required_match_percentage}% · Preferred match: {analysis.preferred_match_percentage}% · Skill gap score: {analysis.skill_gap_score}%
+              </p>
+              <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', marginTop: '14px' }}>
+                <Link to="/app/learning" className="score-link" style={{ marginTop: 0 }}>
+                  <Sparkles size={14} /> Generate AI recommendations
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => void api.downloadAnalysisPdf(analysis.id).catch((e) => setError(e.message))}
+                  className="score-link"
+                  style={{ marginTop: 0, background: 'none', border: 0, padding: 0 }}
+                >
+                  <Download size={14} /> Download PDF report
+                </button>
+              </div>
+            </div>
+            <div className="score-number">
+              <strong>{Math.round(analysis.readiness_score)}<span>%</span></strong>
+              <small>READY</small>
+            </div>
+          </section>
+
+          <div className="stat-grid">
+            <article className="stat-card">
+              <div className="stat-head"><span>MATCHED</span></div>
+              <strong>{analysis.matched_count}</strong>
+              <small>Meet or exceed target proficiency</small>
+            </article>
+            <article className="stat-card">
+              <div className="stat-head"><span>PARTIAL</span></div>
+              <strong>{analysis.partial_count}</strong>
+              <small>Present below required level</small>
+            </article>
+            <article className="stat-card">
+              <div className="stat-head"><span>MISSING</span></div>
+              <strong>{analysis.missing_count}</strong>
+              <small>Not detected in resume/profile</small>
+            </article>
+          </div>
+
+          {analysis.certifications && analysis.certifications.length > 0 && (
+            <section className="panel" style={{ marginBottom: '18px' }}>
+              <div className="panel-heading">
+                <div>
+                  <div className="eyebrow">CERTIFICATIONS RECOGNIZED</div>
+                  <h3>Credentials extracted from your resume ({analysis.certifications.length})</h3>
+                </div>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+                {analysis.certifications.map((cert) => (
+                  <div
+                    key={cert.normalized_name}
+                    style={{
+                      border: '1px solid var(--line)',
+                      borderRadius: '8px',
+                      padding: '10px 14px',
+                      background: '#faf8f2',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '2px',
+                    }}
+                  >
+                    <strong style={{ fontSize: '13px' }}>{cert.name}</strong>
+                    <small style={{ color: '#64645c', fontSize: '11px' }}>
+                      {cert.issuer} · {cert.tier}
+                      {cert.skill_name ? ` · Validates ${cert.skill_name}` : ''}
+                    </small>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {categoryChart.length > 0 && (
+            <section className="panel" style={{ marginBottom: '18px' }}>
+              <div className="panel-heading">
+                <div>
+                  <div className="eyebrow">CATEGORY BREAKDOWN</div>
+                  <h3>Readiness by skill category</h3>
+                </div>
+              </div>
+              <div className="chart-wrap">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={categoryChart}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e8e4da" />
+                    <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                    <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
+                    <Tooltip />
+                    <Bar dataKey="readiness" fill="#d99a36" radius={[5, 5, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+          )}
+
+          <section className="panel">
+            <div className="panel-heading">
+              <div>
+                <div className="eyebrow">DETAILED MATRIX</div>
+                <h3>Matched, partial, and missing skills</h3>
+              </div>
+            </div>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: '#8b887e', fontSize: '11px' }}>
+                    <th style={{ padding: '10px 8px' }}>SKILL</th>
+                    <th style={{ padding: '10px 8px' }}>CATEGORY</th>
+                    <th style={{ padding: '10px 8px' }}>STATUS</th>
+                    <th style={{ padding: '10px 8px' }}>TYPE</th>
+                    <th style={{ padding: '10px 8px' }}>REQUIRED</th>
+                    <th style={{ padding: '10px 8px' }}>CURRENT</th>
+                    <th style={{ padding: '10px 8px' }}>SOURCE</th>
+                    <th style={{ padding: '10px 8px' }}>WEIGHT</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...analysis.missing_skills, ...analysis.partial_skills, ...analysis.matched_skills].map((item) => {
+                    const sourceLabels = (
+                      item.sources && item.sources.length > 0
+                        ? item.sources
+                        : item.source
+                          ? item.source === 'both'
+                            ? ['resume', 'profile']
+                            : [item.source]
+                          : []
+                    ).map((s) =>
+                      s === 'resume'
+                        ? 'Resume'
+                        : s === 'profile'
+                          ? 'Profile'
+                          : s === 'assessment'
+                            ? 'Assessment'
+                            : s
+                    );
+                    return (
+                      <tr key={`${item.status}-${item.normalized_name}`} style={{ borderBottom: '1px solid #f0ede6' }}>
+                        <td style={{ padding: '11px 8px' }}><strong>{item.skill_name}</strong></td>
+                        <td style={{ padding: '11px 8px', color: '#64645c' }}>{item.category}</td>
+                        <td style={{ padding: '11px 8px' }}>
+                          <span className={`status-pill ${item.status === 'matched' ? 'progress' : item.status === 'partial' ? 'improve' : 'missing'}`}>
+                            {item.status}
+                          </span>
+                        </td>
+                        <td style={{ padding: '11px 8px' }}>{item.is_required ? 'Required' : 'Preferred'}</td>
+                        <td style={{ padding: '11px 8px' }}>{item.required_level}</td>
+                        <td style={{ padding: '11px 8px' }}>{item.current_level || '—'}</td>
+                        <td style={{ padding: '11px 8px', color: '#64645c', fontSize: '12px' }}>
+                          {sourceLabels.length > 0 ? sourceLabels.join(' + ') : '—'}
+                        </td>
+                        <td style={{ padding: '11px 8px' }}>{item.importance_weight}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
       )}
     </div>
   );

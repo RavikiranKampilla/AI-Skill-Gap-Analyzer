@@ -1,666 +1,362 @@
-
-import { useMemo, useState } from 'react';
-import {
-  Search,
-  Users,
-  ShieldCheck,
-  UserRound,
-  MoreHorizontal,
-  Eye,
-  Pencil,
-  Trash2,
-  X,
-  Check,
-  ChevronDown,
-  Mail,
-  CalendarDays,
-  Ban,
-  UserCheck,
-} from 'lucide-react';
-
-type Member = {
-  id: number;
-  name: string;
-  email: string;
-  initials: string;
-  role: 'User' | 'Admin';
-  status: 'Active' | 'Suspended';
-  joined: string;
-  analyses: number;
-  lastActive: string;
-};
-
-const initialMembers: Member[] = [
-  {
-    id: 1,
-    name: 'Maya Patel',
-    email: 'maya.patel@example.com',
-    initials: 'MP',
-    role: 'User',
-    status: 'Active',
-    joined: 'Dec 02, 2026',
-    analyses: 8,
-    lastActive: 'Today',
-  },
-  {
-    id: 2,
-    name: 'Arjun Sharma',
-    email: 'arjun.sharma@example.com',
-    initials: 'AS',
-    role: 'User',
-    status: 'Active',
-    joined: 'Nov 28, 2026',
-    analyses: 5,
-    lastActive: 'Yesterday',
-  },
-  {
-    id: 3,
-    name: 'Priya Reddy',
-    email: 'priya.reddy@example.com',
-    initials: 'PR',
-    role: 'Admin',
-    status: 'Active',
-    joined: 'Nov 20, 2026',
-    analyses: 12,
-    lastActive: 'Today',
-  },
-  {
-    id: 4,
-    name: 'Rahul Verma',
-    email: 'rahul.verma@example.com',
-    initials: 'RV',
-    role: 'User',
-    status: 'Suspended',
-    joined: 'Nov 15, 2026',
-    analyses: 2,
-    lastActive: 'Dec 12, 2026',
-  },
-  {
-    id: 5,
-    name: 'Ananya Iyer',
-    email: 'ananya.iyer@example.com',
-    initials: 'AI',
-    role: 'User',
-    status: 'Active',
-    joined: 'Nov 10, 2026',
-    analyses: 6,
-    lastActive: 'Dec 27, 2026',
-  },
-  {
-    id: 6,
-    name: 'Karan Mehta',
-    email: 'karan.mehta@example.com',
-    initials: 'KM',
-    role: 'User',
-    status: 'Active',
-    joined: 'Oct 30, 2026',
-    analyses: 3,
-    lastActive: 'Dec 26, 2026',
-  },
-  {
-    id: 7,
-    name: 'Sneha Rao',
-    email: 'sneha.rao@example.com',
-    initials: 'SR',
-    role: 'User',
-    status: 'Active',
-    joined: 'Oct 22, 2026',
-    analyses: 9,
-    lastActive: 'Dec 25, 2026',
-  },
-];
+import { useEffect, useState, type FormEvent } from 'react';
+import { Ban, Eye, Search, ShieldCheck, UserCheck, Users, X } from 'lucide-react';
+import { api, type AdminUser, type AdminUserDetail } from '../services/api';
+import { useAuth } from '../context/AuthContext';
+import { EmptyPanel, ErrorNotice, LoadingPanel, SuccessNotice } from '../components/ApiState';
 
 export default function AdminUsersPage() {
-  const [members, setMembers] = useState(initialMembers);
+  const { user: currentUser } = useAuth();
+  const [users, setUsers] = useState<AdminUser[]>([]);
   const [search, setSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState('All roles');
-  const [statusFilter, setStatusFilter] = useState('All statuses');
-  const [menuId, setMenuId] = useState<number | null>(null);
-  const [selectedMember, setSelectedMember] = useState<Member | null>(null);
-  const [editingMember, setEditingMember] = useState<Member | null>(null);
-  const [confirmAction, setConfirmAction] = useState<{
-    member: Member;
-    action: 'suspend' | 'activate' | 'delete';
-  } | null>(null);
+  const [roleFilter, setRoleFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [selectedDetail, setSelectedDetail] = useState<AdminUserDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
 
-  const filteredMembers = useMemo(() => {
-    const query = search.toLowerCase().trim();
-
-    return members.filter((member) => {
-      const matchesSearch =
-        member.name.toLowerCase().includes(query) ||
-        member.email.toLowerCase().includes(query);
-
-      const matchesRole =
-        roleFilter === 'All roles' || member.role === roleFilter;
-
-      const matchesStatus =
-        statusFilter === 'All statuses' || member.status === statusFilter;
-
-      return matchesSearch && matchesRole && matchesStatus;
-    });
-  }, [members, search, roleFilter, statusFilter]);
-
-  const activeCount = members.filter(
-    (member) => member.status === 'Active'
-  ).length;
-
-  const adminCount = members.filter(
-    (member) => member.role === 'Admin'
-  ).length;
-
-  const totalAnalyses = members.reduce(
-    (sum, member) => sum + member.analyses,
-    0
-  );
-
-  const updateMember = (
-    id: number,
-    changes: Partial<Member>
-  ) => {
-    setMembers((current) =>
-      current.map((member) =>
-        member.id === id ? { ...member, ...changes } : member
-      )
-    );
-  };
-
-  const handleConfirmAction = () => {
-    if (!confirmAction) return;
-
-    const { member, action } = confirmAction;
-
-    if (action === 'delete') {
-      setMembers((current) =>
-        current.filter((item) => item.id !== member.id)
-      );
+  async function loadUsers(nextSearch = search, nextRole = roleFilter, nextStatus = statusFilter) {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await api.listAdminUsers({
+        search: nextSearch,
+        role: nextRole,
+        is_active: nextStatus,
+      });
+      setUsers(res.data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load users.');
+    } finally {
+      setLoading(false);
     }
+  }
 
-    if (action === 'suspend') {
-      updateMember(member.id, { status: 'Suspended' });
+  useEffect(() => {
+    void loadUsers();
+  }, []);
+
+  async function handleFilterSubmit(event: FormEvent) {
+    event.preventDefault();
+    await loadUsers();
+  }
+
+  async function openDetails(target: AdminUser) {
+    setDetailLoading(true);
+    setError('');
+    try {
+      const res = await api.getAdminUserDetail(target.id);
+      setSelectedDetail(res.data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load user details.');
+    } finally {
+      setDetailLoading(false);
     }
+  }
 
-    if (action === 'activate') {
-      updateMember(member.id, { status: 'Active' });
+  async function toggleRole(target: AdminUser) {
+    const nextRole = target.role === 'admin' ? 'user' : 'admin';
+    setError('');
+    setSuccess('');
+    try {
+      await api.updateUserRole(target.id, nextRole);
+      setSuccess(`Updated ${target.email} role to ${nextRole}.`);
+      await loadUsers();
+      if (selectedDetail?.user.id === target.id) {
+        await openDetails(target);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Role update failed.');
     }
+  }
 
-    setConfirmAction(null);
-    setMenuId(null);
-    setSelectedMember(null);
-  };
-
-  const saveMemberRole = () => {
-    if (!editingMember) return;
-
-    updateMember(editingMember.id, {
-      role: editingMember.role,
-    });
-
-    setEditingMember(null);
-  };
+  async function toggleStatus(target: AdminUser) {
+    const nextActive = !target.is_active;
+    setError('');
+    setSuccess('');
+    try {
+      await api.updateUserStatus(target.id, nextActive);
+      setSuccess(`${target.email} is now ${nextActive ? 'active' : 'disabled'}.`);
+      await loadUsers();
+      if (selectedDetail?.user.id === target.id) {
+        await openDetails(target);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Status update failed.');
+    }
+  }
 
   return (
-    <div className="admin-users-page">
-      <div className="admin-users-heading">
+    <div>
+      <div className="page-heading">
         <div>
-          <div className="admin-eyebrow">ADMINISTRATION / USER ACCESS</div>
-          <h1>User access</h1>
-          <p>
-            Manage member accounts, review activity, and control platform access.
-          </p>
+          <div className="eyebrow">ADMINISTRATION / USER MANAGEMENT</div>
+          <h1>User management</h1>
+          <p>Search registered accounts, inspect user details, assign roles, and manage access status.</p>
         </div>
       </div>
 
-      <div className="admin-users-stats">
-        <div className="admin-users-stat">
-          <div className="admin-users-stat-icon">
-            <Users size={20} />
-          </div>
-          <div>
-            <span>Total members</span>
-            <strong>{members.length}</strong>
-            <small>Registered accounts</small>
-          </div>
-        </div>
+      {error && <ErrorNotice message={error} />}
+      {success && <SuccessNotice message={success} />}
 
-        <div className="admin-users-stat">
-          <div className="admin-users-stat-icon">
-            <UserCheck size={20} />
-          </div>
-          <div>
-            <span>Active accounts</span>
-            <strong>{activeCount}</strong>
-            <small>Currently active</small>
-          </div>
-        </div>
+      <section className="panel">
+        <form
+          onSubmit={handleFilterSubmit}
+          style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '14px' }}
+        >
+          <label
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '7px',
+              border: '1px solid var(--line)',
+              borderRadius: '6px',
+              padding: '0 10px',
+              flex: 1,
+              minWidth: '200px',
+            }}
+          >
+            <Search size={15} color="#8b887e" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search by name or email..."
+              style={{ border: 0, outline: 'none', padding: '9px 0', width: '100%', background: 'transparent' }}
+            />
+          </label>
+          <select
+            value={roleFilter}
+            onChange={(e) => {
+              const val = e.target.value;
+              setRoleFilter(val);
+              void loadUsers(search, val, statusFilter);
+            }}
+            className="admin-input"
+            style={{ width: 'auto' }}
+          >
+            <option value="">All roles</option>
+            <option value="user">User</option>
+            <option value="admin">Admin</option>
+          </select>
+          <select
+            value={statusFilter}
+            onChange={(e) => {
+              const val = e.target.value;
+              setStatusFilter(val);
+              void loadUsers(search, roleFilter, val);
+            }}
+            className="admin-input"
+            style={{ width: 'auto' }}
+          >
+            <option value="">All statuses</option>
+            <option value="true">Active</option>
+            <option value="false">Disabled</option>
+          </select>
+          <button type="submit" className="btn btn-dark btn-small">
+            Apply filters
+          </button>
+        </form>
 
-        <div className="admin-users-stat">
-          <div className="admin-users-stat-icon">
-            <ShieldCheck size={20} />
-          </div>
-          <div>
-            <span>Administrators</span>
-            <strong>{adminCount}</strong>
-            <small>Privileged accounts</small>
-          </div>
-        </div>
-
-        <div className="admin-users-stat">
-          <div className="admin-users-stat-icon">
-            <CalendarDays size={20} />
-          </div>
-          <div>
-            <span>Total analyses</span>
-            <strong>{totalAnalyses}</strong>
-            <small>Across sample accounts</small>
-          </div>
-        </div>
-      </div>
-
-      <section className="admin-users-panel">
-        <div className="admin-users-toolbar">
-          <div>
-            <h2>All members</h2>
-            <p>Review account information and access permissions.</p>
-          </div>
-
-          <div className="admin-users-controls">
-            <div className="admin-users-search">
-              <Search size={17} />
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search members"
-              />
-              {search && (
-                <button
-                  onClick={() => setSearch('')}
-                  aria-label="Clear search"
-                >
-                  <X size={15} />
-                </button>
-              )}
-            </div>
-
-            <div className="admin-users-select">
-              <select
-                value={roleFilter}
-                onChange={(event) => setRoleFilter(event.target.value)}
-              >
-                <option>All roles</option>
-                <option>User</option>
-                <option>Admin</option>
-              </select>
-              <ChevronDown size={15} />
-            </div>
-
-            <div className="admin-users-select">
-              <select
-                value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value)}
-              >
-                <option>All statuses</option>
-                <option>Active</option>
-                <option>Suspended</option>
-              </select>
-              <ChevronDown size={15} />
-            </div>
-          </div>
-        </div>
-
-        <div className="admin-users-table-wrap">
-          <table className="admin-users-table">
-            <thead>
-              <tr>
-                <th>MEMBER</th>
-                <th>ROLE</th>
-                <th>STATUS</th>
-                <th>JOINED</th>
-                <th>ANALYSES</th>
-                <th>LAST ACTIVE</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredMembers.map((member) => (
-                <tr key={member.id}>
-                  <td>
-                    <div className="admin-member-cell">
-                      <div className="admin-member-avatar">
-                        {member.initials}
-                      </div>
-                      <div>
-                        <strong>{member.name}</strong>
-                        <span>{member.email}</span>
-                      </div>
-                    </div>
-                  </td>
-                  <td>
-                    <span
-                      className={`admin-member-role ${
-                        member.role === 'Admin' ? 'admin' : ''
-                      }`}
-                    >
-                      {member.role === 'Admin' && (
-                        <ShieldCheck size={13} />
-                      )}
-                      {member.role}
-                    </span>
-                  </td>
-                  <td>
-                    <span
-                      className={`admin-member-status ${
-                        member.status === 'Active' ? 'active' : 'suspended'
-                      }`}
-                    >
-                      <span />
-                      {member.status}
-                    </span>
-                  </td>
-                  <td>{member.joined}</td>
-                  <td>{member.analyses}</td>
-                  <td>{member.lastActive}</td>
-                  <td>
-                    <div className="admin-member-menu-wrap">
-                      <button
-                        className="admin-member-menu-button"
-                        onClick={() =>
-                          setMenuId(
-                            menuId === member.id ? null : member.id
-                          )
-                        }
-                        aria-label={`Actions for ${member.name}`}
-                      >
-                        <MoreHorizontal size={19} />
-                      </button>
-
-                      {menuId === member.id && (
-                        <div className="admin-member-menu">
-                          <button
-                            onClick={() => {
-                              setSelectedMember(member);
-                              setMenuId(null);
-                            }}
-                          >
-                            <Eye size={15} />
-                            View details
-                          </button>
-                          <button
-                            onClick={() => {
-                              setEditingMember(member);
-                              setMenuId(null);
-                            }}
-                          >
-                            <Pencil size={15} />
-                            Change role
-                          </button>
-                          {member.status === 'Active' ? (
-                            <button
-                              className="warning"
-                              onClick={() =>
-                                setConfirmAction({
-                                  member,
-                                  action: 'suspend',
-                                })
-                              }
-                            >
-                              <Ban size={15} />
-                              Suspend account
-                            </button>
-                          ) : (
-                            <button
-                              onClick={() =>
-                                setConfirmAction({
-                                  member,
-                                  action: 'activate',
-                                })
-                              }
-                            >
-                              <UserCheck size={15} />
-                              Activate account
-                            </button>
-                          )}
-                          <button
-                            className="delete"
-                            onClick={() =>
-                              setConfirmAction({
-                                member,
-                                action: 'delete',
-                              })
-                            }
-                          >
-                            <Trash2 size={15} />
-                            Delete member
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </td>
+        {loading ? (
+          <LoadingPanel text="Loading platform users..." />
+        ) : users.length === 0 ? (
+          <EmptyPanel
+            icon={<Users size={22} />}
+            title="No users matched"
+            description="Adjust your search or filters to find accounts."
+          />
+        ) : (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+              <thead>
+                <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: '#8b887e', fontSize: '11px' }}>
+                  <th style={{ padding: '10px 8px' }}>USER</th>
+                  <th style={{ padding: '10px 8px' }}>ROLE</th>
+                  <th style={{ padding: '10px 8px' }}>STATUS</th>
+                  <th style={{ padding: '10px 8px' }}>PROVIDERS</th>
+                  <th style={{ padding: '10px 8px' }}>JOINED</th>
+                  <th style={{ padding: '10px 8px' }}>ACTIONS</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-
-          {filteredMembers.length === 0 && (
-            <div className="admin-users-empty">
-              <Search size={25} />
-              <strong>No members found</strong>
-              <span>Try changing your search or filters.</span>
-            </div>
-          )}
-        </div>
-
-        <div className="admin-users-footer">
-          <span>
-            Showing {filteredMembers.length} of {members.length} members
-          </span>
-          <span>User directory · Sample data</span>
-        </div>
+              </thead>
+              <tbody>
+                {users.map((u) => {
+                  const isSelf = currentUser?.id === u.id;
+                  return (
+                    <tr key={u.id} style={{ borderBottom: '1px solid #f0ede6' }}>
+                      <td style={{ padding: '11px 8px' }}>
+                        <b>{u.name}</b>
+                        <br />
+                        <small style={{ color: '#77776f' }}>{u.email}</small>
+                      </td>
+                      <td style={{ padding: '11px 8px', fontSize: '12px', color: 'var(--muted)' }}>
+                        {u.role === 'admin' ? 'Admin' : 'User'}
+                      </td>
+                      <td style={{ padding: '11px 8px' }}>
+                        <span className={`status-pill ${u.is_active ? 'progress' : 'missing'}`}>
+                          {u.is_active ? 'Active' : 'Disabled'}
+                        </span>
+                      </td>
+                      <td style={{ padding: '11px 8px', color: '#64645c' }}>
+                        {u.auth_providers.join(', ')}
+                      </td>
+                      <td style={{ padding: '11px 8px', color: '#77776f' }}>
+                        {new Date(u.created_at).toLocaleDateString()}
+                      </td>
+                      <td style={{ padding: '11px 8px', display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-small"
+                          onClick={() => void openDetails(u)}
+                          disabled={detailLoading}
+                        >
+                          <Eye size={13} /> Details
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-small"
+                          disabled={isSelf}
+                          onClick={() => void toggleRole(u)}
+                        >
+                          <ShieldCheck size={13} /> {u.role === 'admin' ? 'Set user' : 'Make admin'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-small"
+                          disabled={isSelf}
+                          onClick={() => void toggleStatus(u)}
+                        >
+                          {u.is_active ? (
+                            <>
+                              <Ban size={13} /> Disable
+                            </>
+                          ) : (
+                            <>
+                              <UserCheck size={13} /> Enable
+                            </>
+                          )}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
-      {selectedMember && (
+      {selectedDetail && (
         <div
-          className="admin-users-backdrop"
-          onClick={() => setSelectedMember(null)}
+          className="admin-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="User details"
+          onClick={() => setSelectedDetail(null)}
         >
-          <section
-            className="admin-users-modal"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="admin-users-modal-heading">
+          <div className="admin-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="panel-heading" style={{ marginBottom: '12px' }}>
               <div>
-                <span>MEMBER INFORMATION</span>
-                <h2>Account details</h2>
+                <div className="eyebrow">USER DETAILS</div>
+                <h3>{selectedDetail.user.name}</h3>
+                <small className="muted">{selectedDetail.user.email}</small>
               </div>
               <button
-                onClick={() => setSelectedMember(null)}
-                aria-label="Close"
+                type="button"
+                className="icon-btn"
+                onClick={() => setSelectedDetail(null)}
+                aria-label="Close user details"
               >
-                <X size={19} />
+                <X size={18} />
               </button>
             </div>
 
-            <div className="admin-member-profile">
-              <div className="admin-member-avatar large">
-                {selectedMember.initials}
-              </div>
-              <h3>{selectedMember.name}</h3>
-              <span>{selectedMember.email}</span>
-              <div className="admin-member-profile-tags">
-                <span>{selectedMember.role}</span>
-                <span
-                  className={
-                    selectedMember.status === 'Active' ? 'active' : 'suspended'
-                  }
-                >
-                  {selectedMember.status}
-                </span>
-              </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '14px' }}>
+              <span style={{ fontSize: '12px', color: 'var(--muted)' }}>
+                {selectedDetail.user.role === 'admin' ? 'Admin' : 'User'}
+              </span>
+              <span className={`status-pill ${selectedDetail.user.is_active ? 'progress' : 'missing'}`}>
+                {selectedDetail.user.is_active ? 'Active' : 'Disabled'}
+              </span>
+              <span className="admin-chip">
+                Providers: {selectedDetail.user.auth_providers.join(', ')}
+              </span>
             </div>
 
-            <div className="admin-member-detail-grid">
-              <div>
-                <span>Joined</span>
-                <strong>{selectedMember.joined}</strong>
-              </div>
-              <div>
-                <span>Analyses completed</span>
-                <strong>{selectedMember.analyses}</strong>
-              </div>
-              <div>
-                <span>Last active</span>
-                <strong>{selectedMember.lastActive}</strong>
-              </div>
-              <div>
-                <span>Account type</span>
-                <strong>{selectedMember.role}</strong>
-              </div>
-            </div>
-
-            <button
-              className="admin-primary-button admin-member-done"
-              onClick={() => setSelectedMember(null)}
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))',
+                gap: '8px',
+                marginBottom: '16px',
+              }}
             >
-              Close details
-            </button>
-          </section>
-        </div>
-      )}
-
-      {editingMember && (
-        <div
-          className="admin-users-backdrop"
-          onClick={() => setEditingMember(null)}
-        >
-          <section
-            className="admin-users-modal admin-users-edit-modal"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="admin-users-modal-heading">
-              <div>
-                <span>ACCESS PERMISSIONS</span>
-                <h2>Change member role</h2>
-              </div>
-              <button
-                onClick={() => setEditingMember(null)}
-                aria-label="Close"
-              >
-                <X size={19} />
-              </button>
-            </div>
-
-            <div className="admin-users-edit-content">
-              <p>
-                Update the sample role assigned to{' '}
-                <strong>{editingMember.name}</strong>.
-              </p>
-
-              <label>
-                Account role
-                <div className="admin-users-role-select">
-                  <select
-                    value={editingMember.role}
-                    onChange={(event) =>
-                      setEditingMember({
-                        ...editingMember,
-                        role: event.target.value as 'User' | 'Admin',
-                      })
-                    }
-                  >
-                    <option value="User">User</option>
-                    <option value="Admin">Admin</option>
-                  </select>
-                  <ChevronDown size={15} />
+              {[
+                { label: 'Resumes', value: selectedDetail.stats.resumes },
+                { label: 'Analyses', value: selectedDetail.stats.analyses },
+                { label: 'Roadmaps', value: selectedDetail.stats.roadmaps },
+                { label: 'Progress', value: selectedDetail.stats.progress_records },
+                { label: 'Attempts', value: selectedDetail.stats.assessment_attempts },
+              ].map((stat) => (
+                <div
+                  key={stat.label}
+                  style={{
+                    border: '1px solid var(--line)',
+                    borderRadius: '8px',
+                    padding: '10px',
+                    background: '#faf8f2',
+                  }}
+                >
+                  <div style={{ fontSize: '10px', fontWeight: 800, color: '#8b887e' }}>
+                    {stat.label.toUpperCase()}
+                  </div>
+                  <strong style={{ fontSize: '20px', fontFamily: 'Manrope, sans-serif' }}>
+                    {stat.value}
+                  </strong>
                 </div>
-              </label>
-
-              <div className="admin-users-permission-note">
-                <ShieldCheck size={18} />
-                <span>
-                  Administrator access may expose management features. In the
-                  live application, this permission must be validated by the
-                  backend.
-                </span>
-              </div>
-
-              <div className="admin-users-modal-actions">
-                <button
-                  className="admin-role-cancel"
-                  onClick={() => setEditingMember(null)}
-                >
-                  Cancel
-                </button>
-                <button
-                  className="admin-primary-button"
-                  onClick={saveMemberRole}
-                >
-                  <Check size={16} />
-                  Save role
-                </button>
-              </div>
+              ))}
             </div>
-          </section>
-        </div>
-      )}
 
-      {confirmAction && (
-        <div
-          className="admin-users-backdrop"
-          onClick={() => setConfirmAction(null)}
-        >
-          <section
-            className="admin-users-modal admin-users-confirm-modal"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="admin-users-modal-heading">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '13px' }}>
               <div>
-                <span>CONFIRM ACTION</span>
-                <h2>
-                  {confirmAction.action === 'delete'
-                    ? 'Delete member?'
-                    : confirmAction.action === 'suspend'
-                      ? 'Suspend account?'
-                      : 'Activate account?'}
-                </h2>
+                <div className="eyebrow" style={{ marginBottom: '6px' }}>PROFILE SKILLS</div>
+                {selectedDetail.profile.skills.length === 0 ? (
+                  <p className="muted">No profile skills saved.</p>
+                ) : (
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                    {selectedDetail.profile.skills.map((skill) => (
+                      <span key={skill} className="admin-chip">{skill}</span>
+                    ))}
+                  </div>
+                )}
               </div>
-              <button
-                onClick={() => setConfirmAction(null)}
-                aria-label="Close"
-              >
-                <X size={19} />
-              </button>
-            </div>
 
-            <div className="admin-users-confirm-content">
-              <p>
-                {confirmAction.action === 'delete'
-                  ? `This will remove ${confirmAction.member.name} from the sample member list.`
-                  : confirmAction.action === 'suspend'
-                    ? `This will mark ${confirmAction.member.name}'s sample account as suspended.`
-                    : `This will mark ${confirmAction.member.name}'s sample account as active.`}
-              </p>
+              <div>
+                <div className="eyebrow" style={{ marginBottom: '6px' }}>CAREER INTERESTS</div>
+                {selectedDetail.profile.career_interests.length === 0 ? (
+                  <p className="muted">No career interests listed.</p>
+                ) : (
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                    {selectedDetail.profile.career_interests.map((interest) => (
+                      <span key={interest} className="admin-chip">{interest}</span>
+                    ))}
+                  </div>
+                )}
+              </div>
 
-              <div className="admin-users-modal-actions">
-                <button
-                  className="admin-role-cancel"
-                  onClick={() => setConfirmAction(null)}
-                >
-                  Cancel
-                </button>
-                <button
-                  className={`admin-primary-button ${
-                    confirmAction.action === 'delete'
-                      ? 'admin-users-danger-button'
-                      : ''
-                  }`}
-                  onClick={handleConfirmAction}
-                >
-                  <Check size={16} />
-                  Confirm
-                </button>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', color: '#64645c', fontSize: '12px' }}>
+                <div>
+                  <b>Joined:</b> {new Date(selectedDetail.user.created_at).toLocaleString()}
+                </div>
+                <div>
+                  <b>Last login:</b>{' '}
+                  {selectedDetail.user.last_login_at
+                    ? new Date(selectedDetail.user.last_login_at).toLocaleString()
+                    : '—'}
+                </div>
               </div>
             </div>
-          </section>
+          </div>
         </div>
       )}
     </div>

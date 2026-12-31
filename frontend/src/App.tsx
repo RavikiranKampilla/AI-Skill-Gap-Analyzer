@@ -20,6 +20,9 @@ import ProfilePage from './pages/ProfilePage';
 import AdminRolesPage from './pages/AdminRolesPage';
 import AdminUsersPage from './pages/AdminUsersPage';
 import AdminActivityPage from './pages/AdminActivityPage';
+import AdminSkillsPage from './pages/AdminSkillsPage';
+import AdminCoursesPage from './pages/AdminCoursesPage';
+import AdminAssessmentsPage from './pages/AdminAssessmentsPage';
 import ProtectedRoute from './components/ProtectedRoute';
 import CookieConsent from './components/CookieConsent';
 import {
@@ -67,6 +70,9 @@ export default function App() {
           <Route path="/admin" element={<WorkspaceLayout admin />}>
             <Route index element={<AdminDashboard />} />
             <Route path="roles" element={<AdminRolesPage />} />
+            <Route path="skills" element={<AdminSkillsPage />} />
+            <Route path="courses" element={<AdminCoursesPage />} />
+            <Route path="assessments" element={<AdminAssessmentsPage />} />
             <Route path="users" element={<AdminUsersPage />} />
             <Route path="activity" element={<AdminActivityPage />} />
           </Route>

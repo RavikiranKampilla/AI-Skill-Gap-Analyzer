@@ -1,562 +1,224 @@
-
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { GitCompareArrows } from 'lucide-react';
 import {
-  ArrowLeftRight,
-  BriefcaseBusiness,
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  CircleAlert,
-  Code2,
-  GitCompareArrows,
-  GraduationCap,
-  Layers3,
-  Plus,
-  Target,
-  TrendingUp,
-  X,
-} from 'lucide-react';
-
-type Skill = {
-  name: string;
-  category: string;
-  level: number;
-  required: number;
-};
-
-type CareerRole = {
-  id: string;
-  title: string;
-  category: string;
-  description: string;
-  experience: string;
-  salary: string;
-  skills: Skill[];
-};
-
-const roles: CareerRole[] = [
-  {
-    id: 'frontend',
-    title: 'Frontend Developer',
-    category: 'Software Development',
-    description: 'Build responsive interfaces and interactive web applications.',
-    experience: '0–2 years',
-    salary: '₹4–8 LPA',
-    skills: [
-      { name: 'HTML & CSS', category: 'Frontend', level: 4, required: 4 },
-      { name: 'JavaScript', category: 'Frontend', level: 3, required: 4 },
-      { name: 'React', category: 'Frontend', level: 3, required: 4 },
-      { name: 'TypeScript', category: 'Frontend', level: 2, required: 3 },
-      { name: 'REST APIs', category: 'Backend', level: 3, required: 3 },
-      { name: 'Git', category: 'Tools', level: 3, required: 3 },
-      { name: 'Testing', category: 'Tools', level: 1, required: 3 },
-      { name: 'Responsive Design', category: 'Frontend', level: 4, required: 4 },
-    ],
-  },
-  {
-    id: 'backend',
-    title: 'Backend Developer',
-    category: 'Software Development',
-    description: 'Develop server-side applications, APIs and database systems.',
-    experience: '0–2 years',
-    salary: '₹4–9 LPA',
-    skills: [
-      { name: 'Java', category: 'Programming', level: 4, required: 4 },
-      { name: 'Spring Boot', category: 'Backend', level: 3, required: 4 },
-      { name: 'REST APIs', category: 'Backend', level: 3, required: 4 },
-      { name: 'SQL', category: 'Database', level: 3, required: 4 },
-      { name: 'MongoDB', category: 'Database', level: 3, required: 3 },
-      { name: 'Git', category: 'Tools', level: 3, required: 3 },
-      { name: 'Docker', category: 'Tools', level: 1, required: 3 },
-      { name: 'System Design', category: 'Architecture', level: 1, required: 3 },
-    ],
-  },
-  {
-    id: 'fullstack',
-    title: 'Full Stack Developer',
-    category: 'Software Development',
-    description: 'Work across frontend, backend and application integration.',
-    experience: '0–2 years',
-    salary: '₹5–10 LPA',
-    skills: [
-      { name: 'HTML & CSS', category: 'Frontend', level: 4, required: 4 },
-      { name: 'JavaScript', category: 'Frontend', level: 3, required: 4 },
-      { name: 'React', category: 'Frontend', level: 3, required: 4 },
-      { name: 'Java', category: 'Programming', level: 4, required: 4 },
-      { name: 'Spring Boot', category: 'Backend', level: 3, required: 4 },
-      { name: 'REST APIs', category: 'Backend', level: 3, required: 4 },
-      { name: 'SQL', category: 'Database', level: 3, required: 3 },
-      { name: 'Git', category: 'Tools', level: 3, required: 3 },
-      { name: 'Docker', category: 'Tools', level: 1, required: 3 },
-    ],
-  },
-  {
-    id: 'data',
-    title: 'Data Analyst',
-    category: 'Data and Analytics',
-    description: 'Transform business data into insights and useful reports.',
-    experience: '0–2 years',
-    salary: '₹3.5–7 LPA',
-    skills: [
-      { name: 'SQL', category: 'Database', level: 3, required: 4 },
-      { name: 'Python', category: 'Programming', level: 3, required: 4 },
-      { name: 'Excel', category: 'Analytics', level: 3, required: 4 },
-      { name: 'Power BI', category: 'Analytics', level: 2, required: 4 },
-      { name: 'Statistics', category: 'Analytics', level: 2, required: 3 },
-      { name: 'Data Cleaning', category: 'Analytics', level: 3, required: 4 },
-      { name: 'Data Visualisation', category: 'Analytics', level: 2, required: 4 },
-      { name: 'Communication', category: 'Professional', level: 3, required: 3 },
-    ],
-  },
-  {
-    id: 'devops',
-    title: 'DevOps Engineer',
-    category: 'Cloud and Infrastructure',
-    description: 'Automate deployment pipelines and manage cloud infrastructure.',
-    experience: '0–2 years',
-    salary: '₹4–9 LPA',
-    skills: [
-      { name: 'Linux', category: 'Infrastructure', level: 2, required: 4 },
-      { name: 'Git', category: 'Tools', level: 3, required: 4 },
-      { name: 'Docker', category: 'Infrastructure', level: 1, required: 4 },
-      { name: 'Kubernetes', category: 'Infrastructure', level: 1, required: 3 },
-      { name: 'CI/CD', category: 'Automation', level: 2, required: 4 },
-      { name: 'AWS', category: 'Cloud', level: 2, required: 4 },
-      { name: 'Networking', category: 'Infrastructure', level: 2, required: 3 },
-      { name: 'Scripting', category: 'Programming', level: 2, required: 3 },
-    ],
-  },
-];
-
-const levelNames = ['Not assessed', 'Beginner', 'Basic', 'Intermediate', 'Advanced'];
-
-function getMatch(role: CareerRole) {
-  const total = role.skills.reduce((sum, skill) => sum + skill.required, 0);
-  const achieved = role.skills.reduce(
-    (sum, skill) => sum + Math.min(skill.level, skill.required),
-    0
-  );
-
-  return Math.round((achieved / total) * 100);
-}
-
-function getSkillStatus(skill: Skill) {
-  if (skill.level >= skill.required) return 'matched';
-  if (skill.level >= skill.required - 1) return 'close';
-  return 'gap';
-}
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import {
+  api,
+  type JobRole,
+  type ResumeSummary,
+  type RoleComparisonResponse,
+} from '../services/api';
+import { EmptyPanel, ErrorNotice, LoadingPanel } from '../components/ApiState';
 
 export default function RoleComparisonPage() {
-  const [selectedIds, setSelectedIds] = useState<string[]>([
-    'frontend',
-    'backend',
-  ]);
-  const [activeTab, setActiveTab] = useState<'overview' | 'skills'>('overview');
+  const [roles, setRoles] = useState<JobRole[]>([]);
+  const [resumes, setResumes] = useState<ResumeSummary[]>([]);
+  const [selectedSlugs, setSelectedSlugs] = useState<string[]>([]);
+  const [resumeId, setResumeId] = useState('');
+  const [includeProfile, setIncludeProfile] = useState(true);
+  const [result, setResult] = useState<RoleComparisonResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState('');
 
-  const selectedRoles = useMemo(
-    () => selectedIds.map((id) => roles.find((role) => role.id === id)!).filter(Boolean),
-    [selectedIds]
-  );
-
-  const toggleRole = (id: string) => {
-    setSelectedIds((previous) => {
-      if (previous.includes(id)) {
-        return previous.length > 2
-          ? previous.filter((item) => item !== id)
-          : previous;
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      setLoading(true);
+      setError('');
+      try {
+        const [rolesRes, resumesRes] = await Promise.all([
+          api.listJobRoles(),
+          api.listResumes(),
+        ]);
+        if (!active) return;
+        setRoles(rolesRes.data);
+        setResumes(resumesRes.data);
+        setSelectedSlugs(rolesRes.data.slice(0, 3).map((r) => r.slug));
+        if (resumesRes.data.length > 0) setResumeId(resumesRes.data[0].id);
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : 'Unable to load roles.');
+      } finally {
+        if (active) setLoading(false);
       }
+    }
+    void load();
+    return () => {
+      active = false;
+    };
+  }, []);
 
-      if (previous.length >= 3) return previous;
-      return [...previous, id];
+  function toggleRole(slug: string) {
+    setSelectedSlugs((prev) => {
+      if (prev.includes(slug)) return prev.filter((s) => s !== slug);
+      if (prev.length >= 5) return prev;
+      return [...prev, slug];
     });
-  };
+  }
 
-  const sharedSkills = useMemo(() => {
-    if (selectedRoles.length < 2) return [];
+  async function handleCompare() {
+    if (selectedSlugs.length < 2) {
+      setError('Select at least 2 roles (maximum 5) to compare.');
+      return;
+    }
+    setRunning(true);
+    setError('');
+    try {
+      const res = await api.compareRoles({
+        job_role_ids: selectedSlugs,
+        resume_id: resumeId || null,
+        include_profile_skills: includeProfile,
+      });
+      setResult(res.data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Comparison failed.');
+    } finally {
+      setRunning(false);
+    }
+  }
 
-    const firstRoleSkills = selectedRoles[0].skills.map((skill) => skill.name);
+  if (loading) return <LoadingPanel text="Loading career roles..." />;
 
-    return firstRoleSkills.filter((name) =>
-      selectedRoles.every((role) =>
-        role.skills.some((skill) => skill.name === name)
-      )
-    );
-  }, [selectedRoles]);
-
-  const allSkillNames = useMemo(() => {
-    const names = selectedRoles.flatMap((role) =>
-      role.skills.map((skill) => skill.name)
-    );
-
-    return [...new Set(names)];
-  }, [selectedRoles]);
-
-  const averageMatch = Math.round(
-    selectedRoles.reduce((sum, role) => sum + getMatch(role), 0) /
-      Math.max(selectedRoles.length, 1)
-  );
-
-  const bestRole = selectedRoles.reduce((best, role) =>
-    getMatch(role) > getMatch(best) ? role : best
-  , selectedRoles[0]);
-
-  const [showRolePicker, setShowRolePicker] = useState(false);
+  const chartData = (result?.roles || []).map((r) => ({
+    name: r.job_role_name.length > 14 ? `${r.job_role_name.slice(0, 14)}…` : r.job_role_name,
+    readiness: r.readiness_score,
+    required: r.required_match_percentage,
+  }));
 
   return (
-    <div className="role-comparison-page">
+    <div>
       <div className="page-heading">
         <div>
-          <div className="eyebrow">YOUR WORKSPACE / CAREER EXPLORATION</div>
+          <div className="eyebrow">YOUR WORKSPACE / ROLE COMPARISON</div>
           <h1>Career role comparison</h1>
-          <p>
-            Compare career paths, evaluate your skill readiness and discover
-            which direction aligns with your current capabilities.
-          </p>
+          <p>Compare your current skill readiness across 2 to 5 target roles side by side.</p>
         </div>
       </div>
 
-      <section className="role-compare-banner">
-        <div>
-          <span className="eyebrow">MAKE YOUR NEXT CAREER MOVE</span>
-          <h2>Compare paths. Find your direction.</h2>
-          <p>
-            Explore the skill requirements of different roles and understand
-            where your current strengths can take you.
-          </p>
-        </div>
-        <div className="role-compare-banner-icon">
-          <GitCompareArrows size={42} />
-        </div>
-      </section>
+      {error && <ErrorNotice message={error} />}
 
-      <section className="panel role-selection-panel">
-        <div className="role-selection-heading">
-          <div>
-            <span className="eyebrow">COMPARISON SETUP</span>
-            <h2>Select career roles</h2>
-            <p>Choose two or three roles to compare side by side.</p>
-          </div>
-          <span className="role-selection-count">
-            {selectedRoles.length} of 3 selected
-          </span>
-        </div>
-
-        <div className="role-selected-list">
-          {selectedRoles.map((role) => (
-            <div className="role-selected-chip" key={role.id}>
-              <BriefcaseBusiness size={15} />
-              <span>{role.title}</span>
-              <button
-                type="button"
-                onClick={() => toggleRole(role.id)}
-                disabled={selectedRoles.length <= 2}
-                aria-label={`Remove ${role.title}`}
-              >
-                <X size={14} />
-              </button>
-            </div>
-          ))}
-
-          {selectedRoles.length < 3 && (
-            <button
-              type="button"
-              className="role-add-button"
-              onClick={() => setShowRolePicker(!showRolePicker)}
+      <section className="panel" style={{ marginBottom: '18px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', marginBottom: '12px' }}>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '12px', fontWeight: 700 }}>
+            Resume source
+            <select
+              value={resumeId}
+              onChange={(e) => setResumeId(e.target.value)}
+              style={{ padding: '10px 12px', borderRadius: '6px', border: '1px solid var(--line)', fontSize: '13px', fontWeight: 400 }}
             >
-              <Plus size={15} />
-              Add another role
-              <ChevronDown size={14} />
-            </button>
-          )}
-        </div>
-
-        {showRolePicker && (
-          <div className="role-picker">
-            {roles
-              .filter((role) => !selectedIds.includes(role.id))
-              .map((role) => (
-                <button
-                  key={role.id}
-                  type="button"
-                  onClick={() => {
-                    toggleRole(role.id);
-                    setShowRolePicker(false);
-                  }}
-                >
-                  <span>
-                    <strong>{role.title}</strong>
-                    <small>{role.category}</small>
-                  </span>
-                  <Plus size={16} />
-                </button>
+              <option value="">Profile skills only</option>
+              {resumes.map((r) => (
+                <option key={r.id} value={r.id}>{r.original_filename}</option>
               ))}
-          </div>
-        )}
-
-        <div className="role-compare-presets">
-          <span>Quick comparisons</span>
-          <button
-            type="button"
-            onClick={() => setSelectedIds(['frontend', 'backend'])}
-          >
-            Frontend vs Backend
-          </button>
-          <button
-            type="button"
-            onClick={() => setSelectedIds(['backend', 'fullstack'])}
-          >
-            Backend vs Full Stack
-          </button>
-          <button
-            type="button"
-            onClick={() => setSelectedIds(['data', 'devops'])}
-          >
-            Data vs DevOps
-          </button>
-        </div>
-      </section>
-
-      <div className="role-comparison-tabs">
-        <button
-          className={activeTab === 'overview' ? 'active' : ''}
-          onClick={() => setActiveTab('overview')}
-        >
-          <Target size={16} />
-          Role overview
-        </button>
-        <button
-          className={activeTab === 'skills' ? 'active' : ''}
-          onClick={() => setActiveTab('skills')}
-        >
-          <Layers3 size={16} />
-          Skill comparison
-        </button>
-      </div>
-
-      {activeTab === 'overview' ? (
-        <>
-          <div className="role-overview-grid">
-            {selectedRoles.map((role) => {
-              const match = getMatch(role);
-
-              return (
-                <article className="panel role-overview-card" key={role.id}>
-                  <div className="role-overview-card-top">
-                    <span className="role-card-icon">
-                      <BriefcaseBusiness size={21} />
-                    </span>
-                    <span className="role-card-category">{role.category}</span>
-                  </div>
-
-                  <h3>{role.title}</h3>
-                  <p>{role.description}</p>
-
-                  <div className="role-match-display">
-                    <div>
-                      <strong>{match}%</strong>
-                      <span>Skill match</span>
-                    </div>
-                    <div
-                      className="role-match-ring"
-                      style={{
-                        background: `conic-gradient(#c99a4b ${match * 3.6}deg, #eee9df 0deg)`,
-                      }}
-                    >
-                      <span>{match}%</span>
-                    </div>
-                  </div>
-
-                  <div className="role-match-track">
-                    <span style={{ width: `${match}%` }} />
-                  </div>
-
-                  <div className="role-overview-meta">
-                    <div>
-                      <span>Experience</span>
-                      <strong>{role.experience}</strong>
-                    </div>
-                    <div>
-                      <span>Indicative salary</span>
-                      <strong>{role.salary}</strong>
-                    </div>
-                  </div>
-
-                  <div className="role-card-summary">
-                    <span>
-                      <CheckCircle2 size={14} />
-                      {role.skills.filter((skill) => skill.level >= skill.required).length} matched skills
-                    </span>
-                    <span>
-                      <CircleAlert size={14} />
-                      {role.skills.filter((skill) => skill.level < skill.required).length} skill gaps
-                    </span>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-
-          <section className="role-insight-grid">
-            <div className="panel role-insight-card">
-              <div className="role-insight-icon">
-                <TrendingUp size={19} />
-              </div>
-              <span className="eyebrow">HIGHEST CURRENT MATCH</span>
-              <h3>{bestRole.title}</h3>
-              <p>
-                This role has the highest calculated skill match among your
-                selected career options.
-              </p>
-              <strong>{getMatch(bestRole)}% match</strong>
-            </div>
-
-            <div className="panel role-insight-card">
-              <div className="role-insight-icon">
-                <Layers3 size={19} />
-              </div>
-              <span className="eyebrow">SHARED SKILL FOUNDATION</span>
-              <h3>{sharedSkills.length} common skills</h3>
-              <p>
-                Skills that appear across all selected roles can support
-                multiple career directions.
-              </p>
-              <div className="role-shared-tags">
-                {sharedSkills.length ? sharedSkills.slice(0, 5).map((skill) => (
-                  <span key={skill}>{skill}</span>
-                )) : <span>No common skills found</span>}
-              </div>
-            </div>
-          </section>
-        </>
-      ) : (
-        <section className="panel role-skill-comparison">
-          <div className="role-skill-heading">
-            <div>
-              <h2>Skill-by-skill comparison</h2>
-              <p>
-                Compare your current proficiency against the requirements
-                for each selected role.
-              </p>
-            </div>
-            <span className="role-skill-count">
-              {allSkillNames.length} unique skills
-            </span>
-          </div>
-
-          <div className="role-skill-table-wrap">
-            <table className="role-skill-table">
-              <thead>
-                <tr>
-                  <th>Skill</th>
-                  {selectedRoles.map((role) => (
-                    <th key={role.id}>{role.title}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {allSkillNames.map((name) => (
-                  <tr key={name}>
-                    <td>
-                      <strong>{name}</strong>
-                    </td>
-                    {selectedRoles.map((role) => {
-                      const skill = role.skills.find((item) => item.name === name);
-
-                      return (
-                        <td key={role.id}>
-                          {skill ? (
-                            <div className={`role-skill-status ${getSkillStatus(skill)}`}>
-                              {getSkillStatus(skill) === 'matched' ? (
-                                <Check size={14} />
-                              ) : getSkillStatus(skill) === 'close' ? (
-                                <CircleAlert size={14} />
-                              ) : (
-                                <X size={14} />
-                              )}
-                              <span>
-                                {levelNames[skill.level]} / {levelNames[skill.required]}
-                              </span>
-                            </div>
-                          ) : (
-                            <span className="role-not-required">Not required</span>
-                          )}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="role-skill-legend">
-            <span><i className="matched" /> Meets requirement</span>
-            <span><i className="close" /> Near requirement</span>
-            <span><i className="gap" /> Skill gap</span>
-          </div>
-        </section>
-      )}
-
-      <section className="panel role-gap-section">
-        <div className="role-gap-heading">
-          <div>
-            <span className="eyebrow">DEVELOPMENT PRIORITIES</span>
-            <h2>Skills to strengthen</h2>
-            <p>
-              Review the most important gaps across your selected career paths.
-            </p>
-          </div>
-          <span className="role-gap-label">Based on sample profile</span>
+            </select>
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', paddingTop: '20px', cursor: 'pointer' }}>
+            <input type="checkbox" checked={includeProfile} onChange={(e) => setIncludeProfile(e.target.checked)} />
+            Include profile skills
+          </label>
         </div>
 
-        <div className="role-gap-grid">
-          {selectedRoles.map((role) => {
-            const gaps = role.skills.filter(
-              (skill) => skill.level < skill.required
-            );
-
+        <p style={{ fontSize: '12px', fontWeight: 700, margin: '8px 0' }}>
+          Select 2–5 roles ({selectedSlugs.length} selected):
+        </p>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '14px' }}>
+          {roles.map((r) => {
+            const active = selectedSlugs.includes(r.slug);
             return (
-              <div className="role-gap-card" key={role.id}>
-                <h3>{role.title}</h3>
-                <span>{gaps.length} skills to improve</span>
-                {gaps.length ? (
-                  <div className="role-gap-tags">
-                    {gaps.map((skill) => (
-                      <span key={skill.name}>{skill.name}</span>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="role-no-gaps">Your sample profile meets all listed skill requirements.</p>
-                )}
-              </div>
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => toggleRole(r.slug)}
+                className={`btn btn-small ${active ? 'btn-amber' : 'btn-outline'}`}
+              >
+                {r.name}
+              </button>
             );
           })}
         </div>
+
+        <button type="button" className="btn btn-dark" onClick={() => void handleCompare()} disabled={running}>
+          <GitCompareArrows size={15} /> {running ? 'Comparing...' : 'Compare selected roles'}
+        </button>
       </section>
 
-      <div className="role-comparison-footer">
-        <div>
-          <GraduationCap size={18} />
-          <span>
-            Build skills shared across multiple career paths to keep your
-            options open.
-          </span>
-        </div>
-        <button
-          type="button"
-          className="btn btn-amber"
-          onClick={() => window.location.assign('/app/learning')}
-        >
-          Explore learning roadmap
-          <ArrowLeftRight size={16} />
-        </button>
-      </div>
+      {!result ? (
+        <EmptyPanel
+          icon={<GitCompareArrows size={24} />}
+          title="No comparison yet"
+          description="Pick 2 to 5 roles above and click Compare selected roles to find your strongest career fit."
+        />
+      ) : (
+        <>
+          <section className="hero-score" style={{ marginBottom: '18px' }}>
+            <div>
+              <div className="eyebrow">BEST FIT ROLE</div>
+              <h2>{result.best_fit_role_name}</h2>
+              <p>
+                Evaluated {result.user_skill_count} user skills across {result.roles.length} roles.
+                {result.shared_missing_skills.length > 0 && ` Shared missing skills: ${result.shared_missing_skills.join(', ')}.`}
+              </p>
+            </div>
+            <div className="score-number">
+              <strong>{Math.round(result.roles[0]?.readiness_score ?? 0)}<span>%</span></strong>
+              <small>TOP FIT</small>
+            </div>
+          </section>
 
-      <div className="role-comparison-disclaimer">
-        <CircleAlert size={14} />
-        Comparison values are illustrative sample data for frontend demonstration.
-        Salary ranges are indicative examples, not verified market estimates.
-      </div>
+          <section className="panel" style={{ marginBottom: '18px' }}>
+            <div className="panel-heading">
+              <div>
+                <div className="eyebrow">COMPARISON CHART</div>
+                <h3>Readiness vs. required skill match</h3>
+              </div>
+            </div>
+            <div className="chart-wrap">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={chartData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e8e4da" />
+                  <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                  <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
+                  <Tooltip />
+                  <Bar dataKey="readiness" name="Readiness %" fill="#d99a36" radius={[5, 5, 0, 0]} />
+                  <Bar dataKey="required" name="Required %" fill="#252622" radius={[5, 5, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </section>
+
+          <section className="panel">
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+                <thead>
+                  <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left', color: '#8b887e', fontSize: '11px' }}>
+                    <th style={{ padding: '10px 8px' }}>ROLE</th>
+                    <th style={{ padding: '10px 8px' }}>READINESS</th>
+                    <th style={{ padding: '10px 8px' }}>MATCHED / PARTIAL / MISSING</th>
+                    <th style={{ padding: '10px 8px' }}>TOP MISSING SKILLS</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {result.roles.map((r) => (
+                    <tr key={r.job_role_id} style={{ borderBottom: '1px solid #f0ede6' }}>
+                      <td style={{ padding: '12px 8px' }}><b>{r.job_role_name}</b><br /><small style={{ color: '#77776f' }}>{r.category}</small></td>
+                      <td style={{ padding: '12px 8px' }}><span className="status-pill progress">{r.readiness_score}%</span></td>
+                      <td style={{ padding: '12px 8px' }}>{r.matched_count} / {r.partial_count} / {r.missing_count}</td>
+                      <td style={{ padding: '12px 8px', color: '#64645c' }}>{r.top_missing_skills.join(', ') || 'None'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
+      )}
     </div>
   );
 }

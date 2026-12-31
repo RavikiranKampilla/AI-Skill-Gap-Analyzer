@@ -3,20 +3,24 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   Activity,
   BarChart3,
+  BookMarked,
   BookOpen,
   BriefcaseBusiness,
   ChartNoAxesCombined,
   ChevronDown,
-  CircleHelp,
   ClipboardCheck,
+  ClipboardList,
   FileDown,
   FileText,
   GitCompareArrows,
+  History,
   LayoutDashboard,
   LogOut,
   Menu,
   ShieldCheck,
+  Tags,
   UserRound,
+  Users,
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -30,6 +34,7 @@ const nav = [
   { label: 'Skill assessment', to: '/app/quiz', icon: ClipboardCheck },
   { label: 'Role comparison', to: '/app/compare', icon: GitCompareArrows },
   { label: 'Learning', to: '/app/learning', icon: BookOpen },
+  { label: 'History', to: '/app/history', icon: History },
   { label: 'Progress', to: '/app/progress', icon: ChartNoAxesCombined },
   { label: 'Skill analytics', to: '/app/analytics', icon: BarChart3 },
   { label: 'Reports', to: '/app/report', icon: FileDown },
@@ -38,9 +43,12 @@ const nav = [
 
 const adminNav = [
   { label: 'Admin overview', to: '/admin', icon: LayoutDashboard, end: true },
-  { label: 'Role catalog', to: '/admin/roles', icon: BriefcaseBusiness },
-  { label: 'User access', to: '/admin/users', icon: ShieldCheck },
-  { label: 'Analysis activity', to: '/admin/activity', icon: Activity },
+  { label: 'User management', to: '/admin/users', icon: Users },
+  { label: 'Job roles', to: '/admin/roles', icon: BriefcaseBusiness },
+  { label: 'Skills & categories', to: '/admin/skills', icon: Tags },
+  { label: 'Courses', to: '/admin/courses', icon: BookMarked },
+  { label: 'Assessments', to: '/admin/assessments', icon: ClipboardList },
+  { label: 'Activity & logs', to: '/admin/activity', icon: Activity },
 ];
 
 export default function WorkspaceLayout({
@@ -53,9 +61,9 @@ export default function WorkspaceLayout({
   const [loggingOut, setLoggingOut] = useState(false);
 
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user, session, continueSession, logout } = useAuth();
   const profileMenuRef = useRef<HTMLDivElement>(null);
-  const navigation = admin ? adminNav : nav;
+  const isAdmin = user?.role === 'ADMIN';
 
   useEffect(() => {
     function handlePointerDown(event: MouseEvent) {
@@ -124,32 +132,79 @@ export default function WorkspaceLayout({
           </button>
         </div>
 
-        <div className="nav-label">
-          {admin ? 'ADMINISTRATION' : 'WORKSPACE'}
+        <div className="sidebar-scroll">
+          <div className="sidebar-section">
+            <div className="nav-label">USER WORKSPACE</div>
+            <nav aria-label="User workspace navigation">
+              {nav.map((item) => {
+                const Icon = item.icon;
+
+                return (
+                  <NavLink
+                    key={item.to}
+                    end={!!item.end}
+                    to={item.to}
+                    onClick={() => setOpen(false)}
+                    className={({ isActive }) =>
+                      `nav-link ${isActive ? 'active' : ''}`
+                    }
+                  >
+                    <Icon size={17} />
+                    <span>{item.label}</span>
+                  </NavLink>
+                );
+              })}
+            </nav>
+          </div>
+
+          {isAdmin && (
+            <div className="sidebar-section sidebar-section-admin">
+              <div className="nav-label nav-label-admin">
+                <ShieldCheck size={12} />
+                <span>ADMIN WORKSPACE</span>
+              </div>
+              <nav aria-label="Admin workspace navigation">
+                {adminNav.map((item) => {
+                  const Icon = item.icon;
+
+                  return (
+                    <NavLink
+                      key={item.to}
+                      end={!!item.end}
+                      to={item.to}
+                      onClick={() => setOpen(false)}
+                      className={({ isActive }) =>
+                        `nav-link ${isActive ? 'active' : ''}`
+                      }
+                    >
+                      <Icon size={17} />
+                      <span>{item.label}</span>
+                    </NavLink>
+                  );
+                })}
+              </nav>
+            </div>
+          )}
         </div>
 
-        <nav>
-          {navigation.map((item) => {
-            const Icon = item.icon;
-
-            return (
-              <NavLink
-                key={item.to}
-                end={!!item.end}
-                to={item.to}
-                onClick={() => setOpen(false)}
-                className={({ isActive }) =>
-                  `nav-link ${isActive ? 'active' : ''}`
-                }
-              >
-                <Icon size={17} />
-                <span>{item.label}</span>
-              </NavLink>
-            );
-          })}
-        </nav>
-
-        
+        <div className="sidebar-footer">
+          <div className="sidebar-user">
+            <div className="avatar sidebar-avatar">{initials}</div>
+            <div className="sidebar-user-meta">
+              <strong title={displayName}>{displayName}</strong>
+              <span>{isAdmin ? 'Admin' : 'User'}</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="sidebar-signout"
+            onClick={handleLogout}
+            disabled={loggingOut}
+          >
+            <LogOut size={15} />
+            <span>{loggingOut ? 'Signing out...' : 'Sign out'}</span>
+          </button>
+        </div>
       </aside>
 
       {open && (
@@ -227,6 +282,35 @@ export default function WorkspaceLayout({
             )}
           </div>
         </header>
+
+        {session?.warning_active && (
+          <div
+            role="status"
+            style={{
+              background: '#fef3c7',
+              borderBottom: '1px solid #fcd34d',
+              color: '#92400e',
+              padding: '10px 24px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px',
+              fontSize: '0.88rem',
+            }}
+          >
+            <span>
+              Your session will expire in {session.seconds_remaining}s due to inactivity.
+            </span>
+            <button
+              type="button"
+              className="btn btn-amber"
+              style={{ padding: '6px 12px', fontSize: '0.82rem' }}
+              onClick={() => void continueSession()}
+            >
+              Stay signed in
+            </button>
+          </div>
+        )}
 
         <div className="page-content">
           <Outlet />

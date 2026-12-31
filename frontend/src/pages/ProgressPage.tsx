@@ -1,340 +1,256 @@
-
-import { useMemo, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { ChartNoAxesCombined, CheckCircle2, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
-  Activity,
-  ArrowRight,
-  Award,
-  BookOpen,
-  CheckCircle2,
-  Clock3,
-  Target,
-  TrendingUp,
-} from 'lucide-react';
-import { Link } from 'react-router-dom';
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { api, type ProgressSummary } from '../services/api';
+import { EmptyPanel, ErrorNotice, LoadingPanel, SuccessNotice } from '../components/ApiState';
+import ProgressBar from '../components/ProgressBar';
 
-type ActivityItem = {
-  title: string;
-  skill: string;
-  date: string;
-  duration: string;
-  status: 'Completed' | 'In progress' | 'Not started';
-};
-
-const initialActivities: ActivityItem[] = [
-  {
-    title: 'SQL joins and relationships',
-    skill: 'SQL',
-    date: 'Dec 28, 2026',
-    duration: '25 min',
-    status: 'In progress',
-  },
-  {
-    title: 'SQL fundamentals skill check',
-    skill: 'SQL',
-    date: 'Dec 29, 2026',
-    duration: '15 min',
-    status: 'Not started',
-  },
-  {
-    title: 'Excel data analysis',
-    skill: 'Excel',
-    date: 'Dec 30, 2026',
-    duration: '30 min',
-    status: 'Not started',
-  },
-  {
-    title: 'Introduction to Power BI',
-    skill: 'Power BI',
-    date: 'Jan 02, 2027',
-    duration: '40 min',
-    status: 'Not started',
-  },
-  {
-    title: 'Statistics for data analysis',
-    skill: 'Statistics',
-    date: 'Jan 04, 2027',
-    duration: '35 min',
-    status: 'Not started',
-  },
-  {
-    title: 'Data visualization practice',
-    skill: 'Data visualization',
-    date: 'Jan 06, 2027',
-    duration: '30 min',
-    status: 'Not started',
-  },
-];
-
-const weeklyProgress = [
-  { day: 'Mon', value: 20 },
-  { day: 'Tue', value: 35 },
-  { day: 'Wed', value: 25 },
-  { day: 'Thu', value: 50 },
-  { day: 'Fri', value: 40 },
-  { day: 'Sat', value: 65 },
-  { day: 'Sun', value: 30 },
-];
+type Level = 'beginner' | 'intermediate' | 'advanced' | 'expert';
+type Status = 'not_started' | 'in_progress' | 'completed';
 
 export default function ProgressPage() {
-  const [activities, setActivities] = useState(initialActivities);
+  const [summary, setSummary] = useState<ProgressSummary | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
 
-  const completed = activities.filter(
-    item => item.status === 'Completed'
-  ).length;
+  const [skillName, setSkillName] = useState('');
+  const [currentLevel, setCurrentLevel] = useState<Level>('beginner');
+  const [targetLevel, setTargetLevel] = useState<Level>('intermediate');
+  const [status, setStatus] = useState<Status>('in_progress');
+  const [completion, setCompletion] = useState(50);
+  const [notes, setNotes] = useState('');
 
-  const inProgress = activities.filter(
-    item => item.status === 'In progress'
-  ).length;
-
-  const remaining = activities.length - completed - inProgress;
-
-  const progress = Math.round(
-    (completed / activities.length) * 100
-  );
-
-  const totalTime = useMemo(() => {
-    return activities
-      .filter(item => item.status === 'Completed')
-      .reduce((total, item) => {
-        return total + Number(item.duration.split(' ')[0]);
-      }, 0);
-  }, [activities]);
-
-  function markComplete(index: number) {
-    setActivities(current =>
-      current.map((item, itemIndex) =>
-        itemIndex === index
-          ? { ...item, status: 'Completed' }
-          : item
-      )
-    );
+  async function load() {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await api.getProgress();
+      setSummary(res.data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load progress.');
+    } finally {
+      setLoading(false);
+    }
   }
 
-  function startActivity(index: number) {
-    setActivities(current =>
-      current.map((item, itemIndex) => {
-        if (itemIndex !== index) return item;
+  useEffect(() => {
+    void load();
+  }, []);
 
-        return {
-          ...item,
-          status: 'In progress',
-        };
-      })
-    );
+  async function handleSave(event: FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      await api.upsertProgress({
+        skill_name: skillName.trim(),
+        current_level: currentLevel,
+        target_level: targetLevel,
+        status,
+        completion_percentage: status === 'completed' ? 100 : completion,
+        notes: notes.trim() || undefined,
+      });
+      setSkillName('');
+      setNotes('');
+      setSuccess('Skill progress saved.');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save progress.');
+    } finally {
+      setSaving(false);
+    }
   }
+
+  async function handleDelete(id: string) {
+    setError('');
+    setSuccess('');
+    try {
+      await api.deleteProgress(id);
+      setSuccess('Progress record deleted.');
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to delete record.');
+    }
+  }
+
+  if (loading) return <LoadingPanel text="Loading skill progress..." />;
+
+  const chartData = (summary?.records || []).slice(0, 10).map((r) => ({
+    name: r.skill_name.length > 12 ? `${r.skill_name.slice(0, 12)}…` : r.skill_name,
+    completion: r.completion_percentage,
+  }));
 
   return (
-    <div className="progress-page">
+    <div>
       <div className="page-heading">
         <div>
           <div className="eyebrow">YOUR WORKSPACE / PROGRESS</div>
-          <h1>Your learning progress</h1>
-          <p>
-            Track your development activities and see how far you have come
-            towards your career goals.
-          </p>
+          <h1>Progress tracking</h1>
+          <p>Monitor your completion percentage, proficiency growth, and assessment attempts.</p>
         </div>
-
-        <Link to="/app/learning" className="btn btn-amber">
-          <BookOpen size={17} />
-          Open learning plan
-        </Link>
       </div>
 
-      <section className="progress-overview">
-        <div className="progress-overview-heading">
+      {error && <ErrorNotice message={error} />}
+      {success && <SuccessNotice message={success} />}
+
+      <div className="stat-grid">
+        <article className="stat-card">
+          <div className="stat-head"><span>COMPLETED</span><CheckCircle2 size={16} /></div>
+          <strong>{summary?.completed ?? 0}</strong>
+          <small>of {summary?.total_skills ?? 0} tracked skills</small>
+        </article>
+        <article className="stat-card">
+          <div className="stat-head"><span>IN PROGRESS</span><ChartNoAxesCombined size={16} /></div>
+          <strong>{summary?.in_progress ?? 0}</strong>
+          <small>{summary?.average_completion_percentage ?? 0}% average completion</small>
+          <ProgressBar value={summary?.average_completion_percentage ?? 0} />
+        </article>
+        <article className="stat-card">
+          <div className="stat-head"><span>ASSESSMENT ATTEMPTS</span></div>
+          <strong>{summary?.assessment_attempts_count ?? 0}</strong>
+          <small>Server-graded skill quizzes</small>
+        </article>
+      </div>
+
+      <section className="panel" style={{ marginBottom: '18px' }}>
+        <div className="panel-heading">
           <div>
-            <span className="eyebrow">YOUR DEVELOPMENT JOURNEY</span>
-            <h2>Data Analyst learning path</h2>
-            <p>Build the skills required for your target career.</p>
+            <div className="eyebrow">LOG PROGRESS</div>
+            <h3>Add or update a skill</h3>
           </div>
-
-          <div className="progress-circle">
-            <strong>{progress}%</strong>
-            <span>COMPLETE</span>
+          <Plus size={18} color="#9c8a6b" />
+        </div>
+        <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '10px' }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', fontWeight: 700 }}>
+              Skill name
+              <input value={skillName} onChange={(e) => setSkillName(e.target.value)} placeholder="e.g., Docker" required style={{ padding: '9px 11px', borderRadius: '6px', border: '1px solid var(--line)', fontWeight: 400 }} />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', fontWeight: 700 }}>
+              Current level
+              <select value={currentLevel} onChange={(e) => setCurrentLevel(e.target.value as Level)} style={{ padding: '9px 11px', borderRadius: '6px', border: '1px solid var(--line)', fontWeight: 400 }}>
+                <option value="beginner">Beginner</option>
+                <option value="intermediate">Intermediate</option>
+                <option value="advanced">Advanced</option>
+                <option value="expert">Expert</option>
+              </select>
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', fontWeight: 700 }}>
+              Target level
+              <select value={targetLevel} onChange={(e) => setTargetLevel(e.target.value as Level)} style={{ padding: '9px 11px', borderRadius: '6px', border: '1px solid var(--line)', fontWeight: 400 }}>
+                <option value="beginner">Beginner</option>
+                <option value="intermediate">Intermediate</option>
+                <option value="advanced">Advanced</option>
+                <option value="expert">Expert</option>
+              </select>
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', fontWeight: 700 }}>
+              Status
+              <select value={status} onChange={(e) => setStatus(e.target.value as Status)} style={{ padding: '9px 11px', borderRadius: '6px', border: '1px solid var(--line)', fontWeight: 400 }}>
+                <option value="not_started">Not started</option>
+                <option value="in_progress">In progress</option>
+                <option value="completed">Completed</option>
+              </select>
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', fontWeight: 700 }}>
+              Completion %
+              <input type="number" min={0} max={100} value={status === 'completed' ? 100 : completion} disabled={status === 'completed'} onChange={(e) => setCompletion(Number(e.target.value))} style={{ padding: '9px 11px', borderRadius: '6px', border: '1px solid var(--line)', fontWeight: 400 }} />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px', fontWeight: 700 }}>
+              Notes
+              <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional note" style={{ padding: '9px 11px', borderRadius: '6px', border: '1px solid var(--line)', fontWeight: 400 }} />
+            </label>
           </div>
-        </div>
-
-        <div className="progress-bar-heading">
-          <span>Overall progress</span>
-          <strong>{completed} of {activities.length} activities</strong>
-        </div>
-
-        <div className="progress-track">
-          <div
-            className="progress-track-fill"
-            style={{ width: `${progress}%` }}
-          />
-        </div>
-
-        <div className="progress-legend">
-          <span>
-            <CheckCircle2 size={17} />
-            <strong>{completed}</strong> Completed
-          </span>
-
-          <span>
-            <Clock3 size={17} />
-            <strong>{inProgress}</strong> In progress
-          </span>
-
-          <span>
-            <Target size={17} />
-            <strong>{remaining}</strong> Remaining
-          </span>
-        </div>
+          <div>
+            <button type="submit" className="btn btn-amber" disabled={saving}>
+              {saving ? 'Saving...' : 'Save skill progress'}
+            </button>
+          </div>
+        </form>
       </section>
 
-      <div className="progress-stat-grid">
-        <section className="panel progress-stat-card">
-          <div className="progress-stat-heading">
-            <span className="eyebrow">ACTIVITIES COMPLETED</span>
-            <CheckCircle2 size={19} />
-          </div>
-          <strong>{completed.toString().padStart(2, '0')}</strong>
-          <small>Out of {activities.length} planned activities</small>
-        </section>
-
-        <section className="panel progress-stat-card">
-          <div className="progress-stat-heading">
-            <span className="eyebrow">LEARNING TIME</span>
-            <Clock3 size={19} />
-          </div>
-          <strong>{totalTime} min</strong>
-          <small>Total time spent on completed activities</small>
-        </section>
-
-        <section className="panel progress-stat-card">
-          <div className="progress-stat-heading">
-            <span className="eyebrow">CURRENT STREAK</span>
-            <TrendingUp size={19} />
-          </div>
-          <strong>{completed > 0 ? '1 day' : '0 days'}</strong>
-          <small>Based on recorded learning activity</small>
-        </section>
-      </div>
-
-      <div className="progress-content-grid">
-        <section className="panel progress-activity-panel">
+      {chartData.length > 0 && (
+        <section className="panel" style={{ marginBottom: '18px' }}>
           <div className="panel-heading">
             <div>
-              <span className="eyebrow">YOUR DEVELOPMENT</span>
-              <h3>Learning activity</h3>
+              <div className="eyebrow">VISUALIZATION</div>
+              <h3>Completion by skill</h3>
             </div>
-            <span className="progress-count-label">
-              {activities.length} activities
-            </span>
           </div>
-
-          <div className="progress-activity-list">
-            {activities.map((item, index) => (
-              <div className="progress-activity-row" key={item.title}>
-                <div className="progress-activity-icon">
-                  {item.status === 'Completed' ? (
-                    <CheckCircle2 size={19} />
-                  ) : (
-                    <BookOpen size={19} />
-                  )}
-                </div>
-
-                <div className="progress-activity-details">
-                  <strong>{item.title}</strong>
-                  <span>
-                    {item.skill} · {item.duration}
-                  </span>
-                  <small>{item.date}</small>
-                </div>
-
-                <div className="progress-activity-actions">
-                  <span
-                    className={`status-pill ${
-                      item.status === 'Completed'
-                        ? 'completed'
-                        : item.status === 'In progress'
-                          ? 'progress'
-                          : 'next'
-                    }`}
-                  >
-                    {item.status}
-                  </span>
-
-                  {item.status === 'Completed' ? (
-                    <span className="progress-completed-label">
-                      <CheckCircle2 size={14} />
-                      Done
-                    </span>
-                  ) : item.status === 'In progress' ? (
-                    <button
-                      type="button"
-                      className="progress-action-button"
-                      onClick={() => markComplete(index)}
-                    >
-                      Mark complete <ArrowRight size={14} />
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="progress-action-button"
-                      onClick={() => startActivity(index)}
-                    >
-                      Start activity <ArrowRight size={14} />
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
+          <div className="chart-wrap">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={chartData}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e8e4da" />
+                <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+                <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
+                <Tooltip />
+                <Bar dataKey="completion" fill="#d99a36" radius={[5, 5, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
           </div>
         </section>
+      )}
 
-        <div className="progress-side-column">
-          <section className="panel progress-week-panel">
-            <div className="panel-heading">
-              <div>
-                <span className="eyebrow">WEEKLY OVERVIEW</span>
-                <h3>Learning consistency</h3>
-              </div>
-              <Activity size={19} />
+      {!summary || summary.records.length === 0 ? (
+        <EmptyPanel
+          icon={<ChartNoAxesCombined size={24} />}
+          title="No progress records yet"
+          description="Add a skill above to track completion percentage and target proficiency over time."
+        />
+      ) : (
+        <section className="panel">
+          <div className="panel-heading">
+            <div>
+              <div className="eyebrow">RECORDS</div>
+              <h3>Tracked skills</h3>
             </div>
-
-            <div className="weekly-chart">
-              {weeklyProgress.map(item => (
-                <div className="weekly-chart-column" key={item.day}>
-                  <strong>{item.value}%</strong>
-                  <div className="weekly-chart-track">
-                    <div
-                      className="weekly-chart-fill"
-                      style={{ height: `${item.value}%` }}
-                    />
-                  </div>
-                  <span>{item.day}</span>
+          </div>
+          {summary.records.map((r) => (
+            <div className="task-row" key={r.id}>
+              <div className="task-copy">
+                <b>{r.skill_name}</b>
+                <small>{r.current_level} → {r.target_level}{r.notes ? ` · ${r.notes}` : ''}</small>
+                <div style={{ maxWidth: '240px', marginTop: '4px' }}>
+                  <ProgressBar value={r.completion_percentage} />
                 </div>
-              ))}
+              </div>
+              <span className={`status-pill ${r.status === 'completed' ? 'progress' : r.status === 'in_progress' ? 'improve' : 'next'}`}>
+                {r.completion_percentage}%
+              </span>
+              <button
+                type="button"
+                className="btn btn-outline btn-small"
+                onClick={() => {
+                  setSkillName(r.skill_name);
+                  setCurrentLevel(r.current_level);
+                  setTargetLevel(r.target_level);
+                  setStatus(r.status);
+                  setCompletion(r.completion_percentage);
+                  setNotes(r.notes || '');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                aria-label={`Edit ${r.skill_name}`}
+              >
+                <Pencil size={13} />
+              </button>
+              <button type="button" className="btn btn-outline btn-small" onClick={() => void handleDelete(r.id)} aria-label="Delete progress record">
+                <Trash2 size={13} />
+              </button>
             </div>
-
-            <p className="weekly-chart-note">
-              Sample weekly activity data. Actual learning statistics will be
-              connected through the backend.
-            </p>
-          </section>
-
-          <section className="panel progress-goal-panel">
-            <div className="progress-goal-icon">
-              <Award size={21} />
-            </div>
-
-            <span className="eyebrow">YOUR CAREER GOAL</span>
-            <h3>Become a Data Analyst</h3>
-            <p>
-              Complete your learning activities and strengthen the skills
-              required for your target role.
-            </p>
-
-            <Link to="/app/analysis" className="subtle-link">
-              Review skill gaps <ArrowRight size={15} />
-            </Link>
-          </section>
-        </div>
-      </div>
+          ))}
+        </section>
+      )}
     </div>
   );
 }
