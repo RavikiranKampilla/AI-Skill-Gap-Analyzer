@@ -55,6 +55,28 @@ const API_BASE_URL = (
   import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1'
 ).replace(/\/$/, '');
 
+const SESSION_ID_STORAGE_KEY = 'skillspan_session_id';
+
+let sessionIdCache: string | null =
+  typeof window !== 'undefined' ? sessionStorage.getItem(SESSION_ID_STORAGE_KEY) : null;
+
+export function setStoredSessionId(sessionId: string | null): void {
+  sessionIdCache = sessionId;
+  if (typeof window === 'undefined') return;
+  if (sessionId) {
+    sessionStorage.setItem(SESSION_ID_STORAGE_KEY, sessionId);
+  } else {
+    sessionStorage.removeItem(SESSION_ID_STORAGE_KEY);
+  }
+}
+
+export function getStoredSessionId(): string | null {
+  if (!sessionIdCache && typeof window !== 'undefined') {
+    sessionIdCache = sessionStorage.getItem(SESSION_ID_STORAGE_KEY);
+  }
+  return sessionIdCache;
+}
+
 function normalizeUser(user: BackendUser): AuthUser {
   return {
     id: user.id,
@@ -85,11 +107,16 @@ export async function apiRequest<T>(
   idToken?: string | null
 ): Promise<ApiEnvelope<T>> {
   const headers = new Headers(options.headers);
-  if (options.body && !headers.has('Content-Type')) {
+  const isFormData = options.body instanceof FormData;
+  if (options.body && !isFormData && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
   if (idToken) {
     headers.set('Authorization', `Bearer ${idToken}`);
+  }
+  const activeSessionId = getStoredSessionId();
+  if (activeSessionId && !headers.has('X-Session-ID')) {
+    headers.set('X-Session-ID', activeSessionId);
   }
 
   const response = await fetch(`${API_BASE_URL}${endpoint}`, {
@@ -115,6 +142,44 @@ export async function apiRequest<T>(
   return payload;
 }
 
+export async function downloadApiFile(
+  endpoint: string,
+  fallbackFilename: string,
+  idToken?: string | null
+): Promise<void> {
+  const headers = new Headers();
+  if (idToken) {
+    headers.set('Authorization', `Bearer ${idToken}`);
+  }
+  const activeSessionId = getStoredSessionId();
+  if (activeSessionId) {
+    headers.set('X-Session-ID', activeSessionId);
+  }
+
+  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+    credentials: 'include',
+    headers,
+  });
+
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => null)) as ApiEnvelope<unknown> | null;
+    throw new ApiError(payload?.message || 'File download failed.', response.status);
+  }
+
+  const blob = await response.blob();
+  const disposition = response.headers.get('Content-Disposition') || '';
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  const filename = match?.[1] || fallbackFilename;
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
 export const authService = {
   async createSession(idToken: string): Promise<SessionResponse> {
     const response = await apiRequest<BackendSessionPayload>(
@@ -122,6 +187,7 @@ export const authService = {
       { method: 'POST' },
       idToken
     );
+    setStoredSessionId(response.data.session.session_id);
     return {
       user: normalizeUser(response.data.user),
       session: response.data.session,
@@ -136,6 +202,9 @@ export const authService = {
 
   async getCurrentSession(idToken: string): Promise<SessionState> {
     const response = await apiRequest<SessionState>('/sessions/current', {}, idToken);
+    if (response.data?.session_id) {
+      setStoredSessionId(response.data.session_id);
+    }
     return response.data;
   },
 
@@ -145,11 +214,18 @@ export const authService = {
       { method: 'POST' },
       idToken
     );
+    if (response.data?.session_id) {
+      setStoredSessionId(response.data.session_id);
+    }
     return response.data;
   },
 
   async logout(idToken: string): Promise<void> {
-    await apiRequest<null>('/auth/logout', { method: 'POST' }, idToken);
+    try {
+      await apiRequest<null>('/auth/logout', { method: 'POST' }, idToken);
+    } finally {
+      setStoredSessionId(null);
+    }
   },
 
   async logoutAll(idToken: string, keepCurrent = false): Promise<void> {
@@ -161,5 +237,8 @@ export const authService = {
       },
       idToken
     );
+    if (!keepCurrent) {
+      setStoredSessionId(null);
+    }
   },
 };

@@ -20,7 +20,9 @@ import {
   type User as FirebaseUser,
 } from 'firebase/auth';
 import {
+  ApiError,
   authService,
+  setStoredSessionId,
   type AuthUser,
   type SessionState,
 } from '../services/authService';
@@ -104,19 +106,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      try {
-        const idToken = await firebaseUser.getIdToken();
+      const syncSession = async (forceRefresh: boolean) => {
+        const idToken = await firebaseUser.getIdToken(forceRefresh);
         idTokenRef.current = idToken;
         const currentUser = await authService.getCurrentUser(idToken);
         const currentSession = await authService.getCurrentSession(idToken);
         setUser(currentUser);
         setSession(currentSession);
-      } catch {
-        // Backend session is missing or expired (e.g., 15-minute inactivity timeout).
-        idTokenRef.current = null;
-        setUser(null);
-        setSession(null);
-        await signOut(auth).catch(() => undefined);
+      };
+
+      try {
+        await syncSession(false);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401 && err.code === 'TOKEN_EXPIRED') {
+          try {
+            await syncSession(true);
+            return;
+          } catch (retryErr) {
+            err = retryErr;
+          }
+        }
+
+        // Only sign out when the backend explicitly confirms the session or token is invalid.
+        // Never destroy Firebase auth on 403, 404, 422, 500, 503, or transient network errors.
+        const isConfirmedAuthFailure =
+          err instanceof ApiError &&
+          err.status === 401 &&
+          (err.code === 'SESSION_EXPIRED' ||
+            err.code === 'SESSION_REVOKED' ||
+            err.code === 'SESSION_MISSING' ||
+            err.code === 'TOKEN_REVOKED' ||
+            err.code === 'TOKEN_EXPIRED');
+
+        if (isConfirmedAuthFailure) {
+          idTokenRef.current = null;
+          setStoredSessionId(null);
+          setUser(null);
+          setSession(null);
+          await signOut(auth).catch(() => undefined);
+        }
       } finally {
         setLoading(false);
       }
