@@ -5,20 +5,24 @@ from app.core.dependencies import AuthContext, get_current_auth, require_admin
 from app.database.connection import get_database
 from app.schemas.common import ApiResponse, success_response
 from app.schemas.learning import (
+    AssessmentAdminDetailResponse,
     AssessmentAttemptResponse,
     AssessmentCreateRequest,
     AssessmentDetailResponse,
     AssessmentSubmitRequest,
     AssessmentSummaryResponse,
+    AssessmentUpdateRequest,
     DifficultyLevel,
 )
 from app.services.assessment_service import (
     create_assessment,
     delete_assessment,
     get_assessment,
+    get_assessment_for_admin,
     list_assessments,
     list_user_attempts,
     submit_assessment_answers,
+    update_assessment,
 )
 
 router = APIRouter(prefix="/assessments", tags=["Skill Assessments"])
@@ -65,6 +69,20 @@ async def get_my_attempts(
         page_size=page_size,
     )
     return success_response(data=items, message="Assessment attempts retrieved.", meta=meta)
+
+
+@router.get(
+    "/{assessment_id_or_slug}/manage",
+    response_model=ApiResponse[AssessmentAdminDetailResponse],
+    summary="Get full assessment including answer keys (admin only)",
+)
+async def get_assessment_manage_route(
+    assessment_id_or_slug: str,
+    _: AuthContext = Depends(require_admin),
+    db: AsyncDatabase = Depends(get_database),
+) -> dict:
+    data = await get_assessment_for_admin(db, assessment_id_or_slug)
+    return success_response(data=data, message="Assessment retrieved for management.")
 
 
 @router.get(
@@ -115,6 +133,26 @@ async def create_assessment_route(
 ) -> dict:
     created = await create_assessment(db, payload=payload, admin_id=str(auth.user["_id"]))
     return success_response(data=created, message="Assessment created successfully.")
+
+
+@router.put(
+    "/{assessment_id}",
+    response_model=ApiResponse[AssessmentAdminDetailResponse],
+    summary="Update a skill assessment test (admin only)",
+)
+async def update_assessment_route(
+    assessment_id: str,
+    payload: AssessmentUpdateRequest,
+    auth: AuthContext = Depends(require_admin),
+    db: AsyncDatabase = Depends(get_database),
+) -> dict:
+    updated = await update_assessment(
+        db,
+        assessment_id=assessment_id,
+        payload=payload,
+        admin_id=str(auth.user["_id"]),
+    )
+    return success_response(data=updated, message="Assessment updated successfully.")
 
 
 @router.delete(

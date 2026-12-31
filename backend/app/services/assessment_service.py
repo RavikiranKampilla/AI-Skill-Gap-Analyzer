@@ -10,7 +10,7 @@ from pymongo.errors import DuplicateKeyError
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError
 from app.models.collections import Collections
 from app.schemas.common import PaginationMeta
-from app.schemas.learning import AssessmentCreateRequest
+from app.schemas.learning import AssessmentCreateRequest, AssessmentUpdateRequest
 from app.services.catalog_service import slugify
 
 
@@ -64,6 +64,35 @@ def serialize_assessment_detail(doc: dict[str, Any]) -> dict[str, Any]:
         **serialize_assessment_summary(doc),
         "questions": public_questions,
     }
+
+
+def serialize_assessment_admin_detail(doc: dict[str, Any]) -> dict[str, Any]:
+    admin_questions = [
+        {
+            "index": idx,
+            "question": q["question"],
+            "options": list(q["options"]),
+            "correct_index": int(q["correct_index"]),
+            "skill_name": q["skill_name"],
+            "explanation": q.get("explanation", ""),
+        }
+        for idx, q in enumerate(doc.get("questions", []))
+    ]
+    return {
+        **serialize_assessment_summary(doc),
+        "questions": admin_questions,
+    }
+
+
+async def get_assessment_for_admin(db: AsyncDatabase, identifier: str) -> dict[str, Any]:
+    doc = None
+    if ObjectId.is_valid(identifier):
+        doc = await db[Collections.SKILL_ASSESSMENTS].find_one({"_id": ObjectId(identifier)})
+    if doc is None:
+        doc = await db[Collections.SKILL_ASSESSMENTS].find_one({"slug": identifier.strip().lower()})
+    if doc is None:
+        raise NotFoundError("Skill assessment not found.")
+    return serialize_assessment_admin_detail(doc)
 
 
 async def list_assessments(
@@ -285,6 +314,58 @@ async def create_assessment(
         }
     )
     return serialize_assessment_summary(doc)
+
+
+async def update_assessment(
+    db: AsyncDatabase,
+    *,
+    assessment_id: str,
+    payload: AssessmentUpdateRequest,
+    admin_id: str,
+) -> dict[str, Any]:
+    oid = _parse_object_id(assessment_id, "Assessment")
+    existing = await db[Collections.SKILL_ASSESSMENTS].find_one({"_id": oid})
+    if existing is None:
+        raise NotFoundError("Skill assessment not found.")
+
+    updates: dict[str, Any] = {"updated_at": _utc_now()}
+    data = payload.model_dump(exclude_unset=True)
+
+    if "questions" in data and payload.questions is not None:
+        for idx, q in enumerate(payload.questions):
+            if q.correct_index >= len(q.options):
+                raise BadRequestError(
+                    f"Question {idx + 1} correct_index must be smaller than the number of options."
+                )
+        updates["questions"] = [q.model_dump() for q in payload.questions]
+
+    if "title" in data and payload.title is not None:
+        new_slug = slugify(payload.title)
+        conflict = await db[Collections.SKILL_ASSESSMENTS].find_one(
+            {"slug": new_slug, "_id": {"$ne": oid}}
+        )
+        if conflict is not None:
+            raise ConflictError(f"Assessment '{payload.title}' already exists.")
+        updates["title"] = payload.title
+        updates["slug"] = new_slug
+
+    for field in ("description", "job_role_id", "job_role_slug", "difficulty", "duration_minutes"):
+        if field in data:
+            updates[field] = data[field]
+
+    await db[Collections.SKILL_ASSESSMENTS].update_one({"_id": oid}, {"$set": updates})
+    updated = await db[Collections.SKILL_ASSESSMENTS].find_one({"_id": oid})
+    await db[Collections.ADMIN_LOGS].insert_one(
+        {
+            "admin_id": admin_id,
+            "action": "assessment.update",
+            "resource_type": "assessment",
+            "resource_id": str(oid),
+            "details": {"updated_fields": sorted(k for k in updates if k != "updated_at")},
+            "created_at": _utc_now(),
+        }
+    )
+    return serialize_assessment_admin_detail(updated)
 
 
 async def delete_assessment(db: AsyncDatabase, *, assessment_id: str, admin_id: str) -> None:
