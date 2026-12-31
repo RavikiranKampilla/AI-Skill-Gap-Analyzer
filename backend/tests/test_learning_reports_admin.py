@@ -236,6 +236,7 @@ def test_admin_dashboard_apis_and_rbac(client: TestClient, app_db: MemDB) -> Non
     # Ordinary user blocked from all admin routes.
     assert client.get("/api/v1/admin/overview", headers=user).status_code == 403
     assert client.get("/api/v1/admin/users", headers=user).status_code == 403
+    assert client.get(f"/api/v1/admin/users/{user_id}", headers=user).status_code == 403
     assert client.get("/api/v1/admin/activity", headers=user).status_code == 403
     assert client.get("/api/v1/admin/logs", headers=user).status_code == 403
 
@@ -244,10 +245,89 @@ def test_admin_dashboard_apis_and_rbac(client: TestClient, app_db: MemDB) -> Non
     assert ov.status_code == 200
     assert ov.json()["data"]["total_users"] == 2
     assert ov.json()["data"]["catalog"]["courses"] == len(SEED_COURSES)
+    assert "skill_categories" in ov.json()["data"]["catalog"]
 
     users_resp = client.get("/api/v1/admin/users?search=user@example.com", headers=admin)
     assert users_resp.status_code == 200
     assert len(users_resp.json()["data"]) == 1
+
+    # Admin user detail view & 404 handling.
+    detail_resp = client.get(f"/api/v1/admin/users/{user_id}", headers=admin)
+    assert detail_resp.status_code == 200
+    assert detail_resp.json()["data"]["user"]["id"] == user_id
+    assert "profile" in detail_resp.json()["data"]
+    assert "stats" in detail_resp.json()["data"]
+    assert client.get("/api/v1/admin/users/not-a-valid-id", headers=admin).status_code == 404
+
+    # Filtered activity endpoint.
+    gap_resp = client.post(
+        "/api/v1/analysis/skill-gap",
+        json={"job_role_id": "backend-developer", "include_profile_skills": True},
+        headers=user,
+    )
+    assert gap_resp.status_code == 201
+    act_filtered = client.get(
+        "/api/v1/admin/activity?search=Backend&target_source=job_role",
+        headers=admin,
+    )
+    assert act_filtered.status_code == 200
+    assert len(act_filtered.json()["data"]) == 1
+    assert (
+        client.get("/api/v1/admin/activity?target_source=job_description", headers=admin).json()["data"]
+        == []
+    )
+
+    # Admin assessment manage, create, update, delete & RBAC.
+    seeded_id = client.get("/api/v1/assessments", headers=admin).json()["data"][0]["id"]
+    assert client.get(f"/api/v1/assessments/{seeded_id}/manage", headers=user).status_code == 403
+    manage_resp = client.get(f"/api/v1/assessments/{seeded_id}/manage", headers=admin)
+    assert manage_resp.status_code == 200
+    assert "correct_index" in manage_resp.json()["data"]["questions"][0]
+
+    new_assess_payload = {
+        "title": "System Design Basics Test",
+        "description": "Assess core distributed systems and API scalability concepts.",
+        "difficulty": "intermediate",
+        "duration_minutes": 10,
+        "questions": [
+            {
+                "question": "Which component distributes incoming traffic across servers?",
+                "options": ["Load balancer", "CSS grid"],
+                "correct_index": 0,
+                "skill_name": "System Design",
+                "explanation": "A load balancer distributes client requests across healthy backend instances.",
+            }
+        ],
+    }
+    assert client.post("/api/v1/assessments", json=new_assess_payload, headers=user).status_code == 403
+    created_assess = client.post("/api/v1/assessments", json=new_assess_payload, headers=admin)
+    assert created_assess.status_code == 201
+    aid = created_assess.json()["data"]["id"]
+
+    # Non-admin cannot update; invalid correct_index returns 400.
+    assert client.put(f"/api/v1/assessments/{aid}", json={"duration_minutes": 20}, headers=user).status_code == 403
+    bad_update = {
+        "questions": [
+            {
+                "question": "Invalid answer index check?",
+                "options": ["Option A", "Option B"],
+                "correct_index": 3,
+                "skill_name": "System Design",
+                "explanation": "Out of range index should fail.",
+            }
+        ]
+    }
+    assert client.put(f"/api/v1/assessments/{aid}", json=bad_update, headers=admin).status_code == 400
+
+    updated_assess = client.put(
+        f"/api/v1/assessments/{aid}",
+        json={"title": "System Design Core Test", "duration_minutes": 20},
+        headers=admin,
+    )
+    assert updated_assess.status_code == 200
+    assert updated_assess.json()["data"]["title"] == "System Design Core Test"
+    assert updated_assess.json()["data"]["duration_minutes"] == 20
+    assert client.delete(f"/api/v1/assessments/{aid}", headers=admin).status_code == 200
 
     # Self-demote & self-deactivate rejected.
     assert client.patch(f"/api/v1/admin/users/{admin_id}/role", json={"role": "user"}, headers=admin).status_code == 400

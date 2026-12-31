@@ -33,7 +33,9 @@ async def get_admin_overview(db: AsyncDatabase) -> dict[str, Any]:
     active_users = await users_col.count_documents({"is_active": True})
     admin_count = await users_col.count_documents({"role": "admin"})
     total_resumes = await db[Collections.RESUMES].count_documents({})
+    all_skills = await db[Collections.SKILLS].find({}).to_list(length=1000)
     total_skills = await db[Collections.SKILLS].count_documents({})
+    skill_categories = len({s.get("category") for s in all_skills if s.get("category")})
     total_roles = await db[Collections.JOB_ROLES].count_documents({})
     total_courses = await db[Collections.COURSES].count_documents({})
     total_assessments = await db[Collections.SKILL_ASSESSMENTS].count_documents({})
@@ -67,6 +69,7 @@ async def get_admin_overview(db: AsyncDatabase) -> dict[str, Any]:
         "average_readiness_score": avg_readiness,
         "catalog": {
             "skills": total_skills,
+            "skill_categories": skill_categories,
             "job_roles": total_roles,
             "courses": total_courses,
             "assessments": total_assessments,
@@ -117,6 +120,47 @@ async def list_admin_users(
         total_pages=math.ceil(total / page_size) if total > 0 else 0,
     ).model_dump()
     return [serialize_user(d) for d in docs], meta
+
+
+async def get_admin_user_detail(
+    db: AsyncDatabase,
+    *,
+    target_user_id: str,
+) -> dict[str, Any]:
+    oid = _parse_oid(target_user_id, "User")
+    user = await db[Collections.USERS].find_one({"_id": oid})
+    if user is None:
+        raise NotFoundError("User not found.")
+
+    uid = str(oid)
+    profile = await db[Collections.USER_PROFILES].find_one({"user_id": uid})
+    resumes_count = await db[Collections.RESUMES].count_documents({"user_id": uid})
+    analyses_count = await db[Collections.SKILL_GAP_ANALYSES].count_documents({"user_id": uid})
+    roadmaps_count = await db[Collections.LEARNING_ROADMAPS].count_documents({"user_id": uid})
+    progress_count = await db[Collections.PROGRESS_RECORDS].count_documents(
+        {"user_id": uid, "record_type": "skill_progress"}
+    )
+    attempts_count = await db[Collections.PROGRESS_RECORDS].count_documents(
+        {"user_id": uid, "record_type": "assessment_attempt"}
+    )
+
+    return {
+        "user": serialize_user(user),
+        "profile": {
+            "education": (profile or {}).get("education", []),
+            "experience": (profile or {}).get("experience", []),
+            "skills": (profile or {}).get("skills", []),
+            "career_interests": (profile or {}).get("career_interests", []),
+            "updated_at": (profile or {}).get("updated_at"),
+        },
+        "stats": {
+            "resumes": resumes_count,
+            "analyses": analyses_count,
+            "roadmaps": roadmaps_count,
+            "progress_records": progress_count,
+            "assessment_attempts": attempts_count,
+        },
+    }
 
 
 async def update_user_role(
@@ -189,14 +233,22 @@ async def update_user_status(
 async def list_admin_activity(
     db: AsyncDatabase,
     *,
+    search: str | None = None,
+    target_source: str | None = None,
     page: int = 1,
     page_size: int = 20,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    query: dict[str, Any] = {}
+    if target_source:
+        query["target_source"] = target_source
+    if search and search.strip():
+        query["job_role_name"] = {"$regex": re.escape(search.strip()), "$options": "i"}
+
     col = db[Collections.ANALYSIS_HISTORY]
-    total = await col.count_documents({})
+    total = await col.count_documents(query)
     skip = (page - 1) * page_size
     docs = (
-        await col.find({})
+        await col.find(query)
         .sort("created_at", DESCENDING)
         .skip(skip)
         .limit(page_size)

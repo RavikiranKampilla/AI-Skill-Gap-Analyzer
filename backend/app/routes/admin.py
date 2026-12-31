@@ -10,6 +10,7 @@ from app.schemas.auth import UserSummary
 from app.schemas.common import ApiResponse, success_response
 from app.services.admin_service import (
     get_admin_overview,
+    get_admin_user_detail,
     list_admin_activity,
     list_admin_logs,
     list_admin_users,
@@ -62,6 +63,20 @@ async def admin_users(
     return success_response(data=items, message="Users retrieved.", meta=meta)
 
 
+@router.get(
+    "/users/{user_id}",
+    response_model=ApiResponse[dict],
+    summary="Get detailed user info, profile, and activity counts (admin only)",
+)
+async def admin_user_detail(
+    user_id: str,
+    _: AuthContext = Depends(require_admin),
+    db: AsyncDatabase = Depends(get_database),
+) -> dict:
+    data = await get_admin_user_detail(db, target_user_id=user_id)
+    return success_response(data=data, message="User details retrieved.")
+
+
 @router.patch(
     "/users/{user_id}/role",
     response_model=ApiResponse[UserSummary],
@@ -104,12 +119,20 @@ async def admin_update_status(
 
 @router.get("/activity", response_model=ApiResponse[list[dict]], summary="Recent analysis activity (admin only)")
 async def admin_activity(
+    search: str | None = Query(default=None, max_length=100),
+    target_source: Literal["job_role", "job_description"] | None = Query(default=None),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     _: AuthContext = Depends(require_admin),
     db: AsyncDatabase = Depends(get_database),
 ) -> dict:
-    items, meta = await list_admin_activity(db, page=page, page_size=page_size)
+    items, meta = await list_admin_activity(
+        db,
+        search=search,
+        target_source=target_source,
+        page=page,
+        page_size=page_size,
+    )
     return success_response(data=items, message="Activity retrieved.", meta=meta)
 
 
