@@ -31,7 +31,10 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 
     # Kept as a comma-separated string so .env values do not require JSON formatting.
-    frontend_origins: str = "http://localhost:3000,http://localhost:5173"
+    frontend_origins: str = (
+        "http://localhost:3000,http://localhost:5173,"
+        "https://ai-skill-gap-analyzer-1-94b3.onrender.com"
+    )
 
     mongodb_uri: str = Field(..., min_length=1)
     mongodb_db_name: str = Field(default="skill_gap_analyzer", min_length=1)
