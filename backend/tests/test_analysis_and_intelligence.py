@@ -414,3 +414,138 @@ def test_jd_analysis_current_skills_gap_compare_trends_and_history(
     assert api_client.delete(f"/api/v1/analysis/history/{history_id}", headers=bob).status_code == 404
     assert api_client.delete(f"/api/v1/analysis/history/{history_id}", headers=alice).status_code == 200
     assert api_client.get(f"/api/v1/analysis/{analysis_id}", headers=alice).status_code == 404
+
+
+def test_certifications_wrapped_skills_and_personalized_course_filtering(
+    api_client: TestClient,
+    mem_db: MemDB,
+) -> None:
+    from app.database.seed_data import SEED_COURSES
+    from app.services.nlp_service import extract_certifications_from_text
+
+    now = datetime.now(timezone.utc)
+    for course in SEED_COURSES:
+        mem_db[Collections.COURSES].docs.append(
+            {
+                "_id": ObjectId(),
+                **course,
+                "slug": slugify(course["title"]),
+                "created_at": now,
+                "updated_at": now,
+            }
+        )
+
+    alice = _login(api_client, "alice-tok")
+    alice_user_id = str(mem_db[Collections.USERS].docs[0]["_id"])
+    resume_text = (
+        "SUMMARY\n"
+        "Computer Science student with strong Java, SQL, and Data Structures &\n"
+        "Algorithms fundamentals. Built REST APIs with React.js, MongoDB Atlas, and AWS.\n"
+        "Used Git and GitHub for code reviews.\n"
+        "CERTIFICATIONS & ACHIEVEMENTS\n"
+        "- Solved 500+ DSA problems\n"
+        "- AWS Certified Cloud Practitioner\n"
+        "- MongoDB Associate Developer\n"
+        "- GitHub Foundations\n"
+    )
+    resume_id = ObjectId()
+    mem_db[Collections.RESUMES].docs.append(
+        {
+            "_id": resume_id,
+            "user_id": alice_user_id,
+            "original_filename": "resume.pdf",
+            "extracted_text": resume_text,
+            "parsed_data": {"sections": {"summary": resume_text}},
+            "parse_status": "parsed",
+        }
+    )
+
+    # Profile adds a duplicate alias (React.js) plus a new skill (Docker) — must merge without duplicates.
+    api_client.put("/api/v1/profile", json={"skills": ["React.js", "Docker"]}, headers=alice)
+
+    # Direct certification extraction check.
+    certs = extract_certifications_from_text(resume_text)
+    cert_names = {c["name"] for c in certs}
+    assert "AWS Certified Cloud Practitioner" in cert_names
+    assert "MongoDB Associate Developer" in cert_names
+    assert "GitHub Foundations" in cert_names
+
+    # Wrapped phrase + alias ("DSA") must boost occurrences & level.
+    skills_catalog = mem_db[Collections.SKILLS].docs
+    extracted, _ = extract_skills_from_text(resume_text, skills_catalog, certifications=certs, source="resume")
+    by_norm = {s["normalized_name"]: s for s in extracted}
+    assert by_norm["data structures & algorithms"]["occurrences"] >= 2
+    assert by_norm["data structures & algorithms"]["proficiency_level"] in {"intermediate", "advanced", "expert"}
+    assert by_norm["aws"]["proficiency_level"] in {"intermediate", "advanced", "expert"}
+
+    # Add a verified MongoDB assessment attempt (100%).
+    mem_db[Collections.PROGRESS_RECORDS].docs.append(
+        {
+            "_id": ObjectId(),
+            "user_id": alice_user_id,
+            "record_type": "assessment_attempt",
+            "assessment_title": "Backend Assessment",
+            "skill_scores": {"MongoDB": 100.0},
+            "submitted_at": now,
+        }
+    )
+
+    # Run Software Engineer gap analysis.
+    gap = api_client.post(
+        "/api/v1/analysis/skill-gap",
+        json={
+            "resume_id": str(resume_id),
+            "job_role_id": "software-engineer",
+            "include_profile_skills": True,
+        },
+        headers=alice,
+    )
+    assert gap.status_code == 201
+    g_data = gap.json()["data"]
+    assert {c["name"] for c in g_data["certifications"]} >= {
+        "AWS Certified Cloud Practitioner",
+        "MongoDB Associate Developer",
+    }
+    matched_names = {s["skill_name"] for s in g_data["matched_skills"]}
+    missing_names = {s["skill_name"] for s in g_data["missing_skills"]}
+    assert {"Java", "SQL", "Data Structures & Algorithms", "Git", "Docker"} <= matched_names
+    assert "Python" in missing_names
+    assert "Docker" not in missing_names
+
+    # Check source transparency on matched Docker (profile) & DSA (resume).
+    docker_item = next(s for s in g_data["matched_skills"] if s["skill_name"] == "Docker")
+    assert "profile" in docker_item["sources"]
+    dsa_item = next(s for s in g_data["matched_skills"] if s["skill_name"] == "Data Structures & Algorithms")
+    assert "resume" in dsa_item["sources"]
+
+    # Assessment-verified MongoDB must preserve both resume + assessment sources when checked against Backend Developer.
+    backend_gap = api_client.post(
+        "/api/v1/analysis/skill-gap",
+        json={
+            "resume_id": str(resume_id),
+            "job_role_id": "backend-developer",
+            "include_profile_skills": True,
+        },
+        headers=alice,
+    )
+    assert backend_gap.status_code == 201
+    mongo_item = next(
+        s for s in backend_gap.json()["data"]["matched_skills"] if s["skill_name"] == "MongoDB"
+    )
+    assert "resume" in mongo_item["sources"]
+    assert "assessment" in mongo_item["sources"]
+
+    # Personalized course recommendations must exclude redundant AWS cert & unrelated ML/Data courses.
+    rec_resp = api_client.get(f"/api/v1/courses/recommended?analysis_id={g_data['id']}&limit=10", headers=alice)
+    assert rec_resp.status_code == 200
+    rec_titles = [c["title"] for c in rec_resp.json()["data"]]
+    assert "AWS Cloud Practitioner Foundations" not in rec_titles
+    assert "Machine Learning with Scikit-learn" not in rec_titles
+    assert "Data Analysis with Pandas & NumPy" not in rec_titles
+    assert "MongoDB for Python Developers" not in rec_titles
+    assert "Python for Backend Developers" in rec_titles
+    assert "Automated Testing with Pytest" in rec_titles
+    assert "Docker & Containers in Practice" not in rec_titles  # Docker is already in profile!
+    for c in rec_resp.json()["data"]:
+        assert c["recommendation_reason"]
+        assert c["matched_gap_skills"]

@@ -6,7 +6,17 @@ from pydantic import BaseModel, Field
 ProficiencyLevel = Literal["beginner", "intermediate", "advanced", "expert"]
 MatchStatus = Literal["matched", "partial", "missing"]
 MatchType = Literal["exact", "alias", "semantic"]
-SkillSource = Literal["resume", "profile", "both", "text"]
+SkillSource = Literal["resume", "profile", "both", "assessment", "text"]
+
+
+class RecognizedCertification(BaseModel):
+    name: str
+    normalized_name: str
+    issuer: str
+    skill_name: str | None = None
+    skill_normalized_name: str | None = None
+    tier: Literal["foundational", "associate", "professional"] = "foundational"
+    evidence: str
 
 
 class ExtractedSkill(BaseModel):
@@ -21,6 +31,7 @@ class ExtractedSkill(BaseModel):
     proficiency_rationale: str
     evidence: list[str]
     source: SkillSource = "text"
+    sources: list[str] = Field(default_factory=list)
 
 
 class SkillExtractionRequest(BaseModel):
@@ -100,6 +111,8 @@ class SkillGapItem(BaseModel):
     level_gap: int
     priority_score: float
     source: SkillSource | None = None
+    sources: list[str] = Field(default_factory=list)
+    evidence: list[str] = Field(default_factory=list)
 
 
 class CategoryGapSummary(BaseModel):
@@ -131,6 +144,7 @@ class SkillGapAnalysisResponse(BaseModel):
     partial_skills: list[SkillGapItem]
     missing_skills: list[SkillGapItem]
     category_breakdown: list[CategoryGapSummary]
+    certifications: list[RecognizedCertification] = Field(default_factory=list)
     created_at: datetime
 
 

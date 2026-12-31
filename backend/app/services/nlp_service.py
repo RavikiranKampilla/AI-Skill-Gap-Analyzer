@@ -24,6 +24,100 @@ ADVANCED_CUES = re.compile(r"\b(advanced|strong|extensive|senior|proficient|prod
 BEGINNER_CUES = re.compile(r"\b(beginner|basic|basics|learning|familiar|exposure|introductory|coursework|student|fundamentals)\b", re.IGNORECASE)
 YEARS_PATTERN = re.compile(r"\b(\d{1,2})\+?\s*(?:years?|yrs?)\b", re.IGNORECASE)
 
+# Known certification patterns mapped to issuer, canonical skill, and proficiency tier.
+CERTIFICATION_PATTERNS: list[dict[str, Any]] = [
+    {
+        "pattern": re.compile(r"\bAWS\s+Certified\s+Solutions\s+Architect(?:\s*[-–]\s*(Professional|Associate))?\b", re.IGNORECASE),
+        "name": "AWS Certified Solutions Architect",
+        "issuer": "Amazon Web Services",
+        "skill_name": "AWS",
+        "tier": "professional",
+    },
+    {
+        "pattern": re.compile(r"\bAWS\s+Certified\s+(?:Developer|SysOps\s+Administrator|DevOps\s+Engineer|Data\s+Engineer)(?:\s*[-–]\s*(?:Associate|Professional))?\b", re.IGNORECASE),
+        "name": None,  # Keep matched text verbatim
+        "issuer": "Amazon Web Services",
+        "skill_name": "AWS",
+        "tier": "associate",
+    },
+    {
+        "pattern": re.compile(r"\bAWS\s+Certified\s+Cloud\s+Practitioner\b", re.IGNORECASE),
+        "name": "AWS Certified Cloud Practitioner",
+        "issuer": "Amazon Web Services",
+        "skill_name": "AWS",
+        "tier": "foundational",
+    },
+    {
+        "pattern": re.compile(r"\bMongoDB\s+(?:Certified\s+)?Associate\s+Developer\b", re.IGNORECASE),
+        "name": "MongoDB Associate Developer",
+        "issuer": "MongoDB",
+        "skill_name": "MongoDB",
+        "tier": "associate",
+    },
+    {
+        "pattern": re.compile(r"\bMongoDB\s+Certified\s+Developer\b", re.IGNORECASE),
+        "name": "MongoDB Certified Developer",
+        "issuer": "MongoDB",
+        "skill_name": "MongoDB",
+        "tier": "associate",
+    },
+    {
+        "pattern": re.compile(r"\bGitHub\s+Foundations\b", re.IGNORECASE),
+        "name": "GitHub Foundations",
+        "issuer": "GitHub",
+        "skill_name": "Git",
+        "tier": "foundational",
+    },
+    {
+        "pattern": re.compile(r"\bGoogle\s+Cloud\s+(?:Certified\s+)?Associate\s+Cloud\s+Engineer\b", re.IGNORECASE),
+        "name": "Google Cloud Associate Cloud Engineer",
+        "issuer": "Google Cloud",
+        "skill_name": "Google Cloud Platform",
+        "tier": "associate",
+    },
+    {
+        "pattern": re.compile(r"\bGoogle\s+Cloud\s+(?:Certified\s+)?Professional\s+[A-Za-z ]+(?:Engineer|Architect)\b", re.IGNORECASE),
+        "name": None,
+        "issuer": "Google Cloud",
+        "skill_name": "Google Cloud Platform",
+        "tier": "professional",
+    },
+    {
+        "pattern": re.compile(r"\bMicrosoft\s+Certified:\s+Azure\s+Fundamentals(?:\s*\(AZ-900\))?\b|\bAzure\s+Fundamentals\b", re.IGNORECASE),
+        "name": "Microsoft Azure Fundamentals",
+        "issuer": "Microsoft",
+        "skill_name": "Microsoft Azure",
+        "tier": "foundational",
+    },
+    {
+        "pattern": re.compile(r"\bCertified\s+Kubernetes\s+(?:Administrator|Application\s+Developer)\b|\b(?:CKA|CKAD)\b"),
+        "name": None,
+        "issuer": "CNCF",
+        "skill_name": "Kubernetes",
+        "tier": "associate",
+    },
+    {
+        "pattern": re.compile(r"\bHashiCorp\s+Certified:\s*Terraform\s+Associate\b|\bTerraform\s+Associate\b", re.IGNORECASE),
+        "name": "HashiCorp Terraform Associate",
+        "issuer": "HashiCorp",
+        "skill_name": "Terraform",
+        "tier": "associate",
+    },
+    {
+        "pattern": re.compile(r"\bOracle\s+Certified\s+(?:Associate|Professional)(?:\s*[-–,]?\s*Java[A-Za-z0-9 ]*)?\b", re.IGNORECASE),
+        "name": None,
+        "issuer": "Oracle",
+        "skill_name": "Java",
+        "tier": "associate",
+    },
+]
+
+TIER_TO_MIN_RANK: dict[str, int] = {
+    "foundational": 2,  # Practitioner/Foundations verifies working intermediate baseline (never beginner prep)
+    "associate": 2,
+    "professional": 3,
+}
+
 REQUIRED_HEADERS = (
     "requirements",
     "required skills",
@@ -72,16 +166,20 @@ def get_embedding_model():
 
 def _term_pattern(term: str) -> re.Pattern[str]:
     escaped = re.escape(term)
-    # Use custom boundaries so punctuation-bearing skills (C++, C#, Node.js, CI/CD) match accurately.
+    # Allow flexible whitespace inside multi-word terms (handles PDF line wraps like "Data Structures &\nAlgorithms").
+    escaped = re.sub(r"\\ ", r"\\s+", escaped)
+    # Allow simple plural suffix for longer descriptive phrases (e.g., "code review" -> "code reviews").
+    plural = "s?" if (" " in term and len(term) >= 8 and term[-1].isalpha() and not term.lower().endswith("s")) else ""
     left = r"(?<![A-Za-z0-9_])"
     right = r"(?![A-Za-z0-9_+#])"
     flags = 0 if term.lower() in AMBIGUOUS_SHORT_TERMS and len(term) <= 2 else re.IGNORECASE
-    return re.compile(f"{left}{escaped}{right}", flags)
+    return re.compile(f"{left}{escaped}{plural}{right}", flags)
 
 
 def _find_evidence_lines(text: str, pattern: re.Pattern[str], max_snippets: int = 3) -> tuple[int, list[str]]:
     count = 0
     snippets: list[str] = []
+    # Check full text (with collapsed line breaks for wrapped multi-word phrases) for accurate count.
     for line in text.split("\n"):
         stripped = line.strip()
         if not stripped:
@@ -89,9 +187,60 @@ def _find_evidence_lines(text: str, pattern: re.Pattern[str], max_snippets: int 
         matches = pattern.findall(stripped)
         if matches:
             count += len(matches)
-            if len(snippets) < max_snippets:
+            if len(snippets) < max_snippets and stripped[:220] not in snippets:
                 snippets.append(stripped[:220])
+
+    # Catch phrases wrapped across a newline boundary (e.g., "Data Structures &\nAlgorithms").
+    collapsed = re.sub(r"[ \t]*\n[ \t]*", " ", text)
+    collapsed_matches = pattern.findall(collapsed)
+    if len(collapsed_matches) > count:
+        extra = len(collapsed_matches) - count
+        count = len(collapsed_matches)
+        if extra > 0 and len(snippets) < max_snippets:
+            for match in pattern.finditer(collapsed):
+                start = max(0, match.start() - 40)
+                end = min(len(collapsed), match.end() + 60)
+                excerpt = collapsed[start:end].strip()[:220]
+                if excerpt not in snippets:
+                    snippets.append(excerpt)
+                    if len(snippets) >= max_snippets:
+                        break
     return count, snippets
+
+
+def extract_certifications_from_text(text: str) -> list[dict[str, Any]]:
+    """Extract recognized industry certifications from resume text."""
+    if not text or not text.strip():
+        return []
+
+    collapsed = re.sub(r"[ \t]*\n[ \t]*", " ", text)
+    found: dict[str, dict[str, Any]] = {}
+
+    for spec in CERTIFICATION_PATTERNS:
+        match = spec["pattern"].search(collapsed)
+        if not match:
+            continue
+        matched_text = " ".join(match.group(0).split())
+        name = spec["name"] or matched_text
+        norm = normalize_name(name)
+        tier = spec["tier"]
+        if tier == "professional" and "associate" in matched_text.lower():
+            tier = "associate"
+        skill_name = spec["skill_name"]
+        start = max(0, match.start() - 25)
+        end = min(len(collapsed), match.end() + 45)
+        evidence = collapsed[start:end].strip()[:200]
+        if norm not in found:
+            found[norm] = {
+                "name": name,
+                "normalized_name": norm,
+                "issuer": spec["issuer"],
+                "skill_name": skill_name,
+                "skill_normalized_name": normalize_name(skill_name) if skill_name else None,
+                "tier": tier,
+                "evidence": evidence,
+            }
+    return list(found.values())
 
 
 def _estimate_proficiency(
@@ -100,10 +249,10 @@ def _estimate_proficiency(
     evidence: list[str],
     sections: dict[str, str] | None = None,
     normalized_name: str = "",
+    cert_tier: str | None = None,
 ) -> tuple[str, int, str]:
     joined = " ".join(evidence)
 
-    # Check explicit years of experience inside evidence snippets.
     years_found = [int(y) for y in YEARS_PATTERN.findall(joined)]
     max_years = max(years_found) if years_found else 0
 
@@ -113,14 +262,30 @@ def _estimate_proficiency(
         in_experience = bool(normalized_name and normalized_name in exp_text)
 
     if max_years >= 5 or EXPERT_CUES.search(joined):
-        return "expert", 4, "Evidence indicates senior/expert experience or 5+ years of usage."
-    if max_years >= 3 or ADVANCED_CUES.search(joined) or (in_experience and occurrences >= 3):
-        return "advanced", 3, "Evidence indicates strong production usage or 3+ years of experience."
-    if BEGINNER_CUES.search(joined):
-        return "beginner", 1, "Evidence indicates introductory or foundational familiarity."
-    if max_years >= 1 or in_experience or occurrences >= 2:
-        return "intermediate", 2, "Evidence shows applied usage across resume sections or multiple mentions."
-    return "beginner", 1, "Listed briefly without strong project or production context."
+        level, rank, rationale = "expert", 4, "Evidence indicates senior/expert experience or 5+ years of usage."
+    elif max_years >= 3 or ADVANCED_CUES.search(joined) or (in_experience and occurrences >= 3):
+        level, rank, rationale = "advanced", 3, "Evidence indicates strong production usage or 3+ years of experience."
+    elif cert_tier and TIER_TO_MIN_RANK.get(cert_tier, 0) >= 3:
+        level, rank, rationale = "advanced", 3, "Backed by a professional-level industry certification."
+    elif cert_tier or max_years >= 1 or in_experience or occurrences >= 2:
+        if cert_tier:
+            level, rank, rationale = "intermediate", 2, f"Verified by a {cert_tier}-level certification on resume."
+        elif BEGINNER_CUES.search(joined) and occurrences < 2:
+            level, rank, rationale = "beginner", 1, "Evidence indicates introductory or foundational familiarity."
+        else:
+            level, rank, rationale = "intermediate", 2, "Evidence shows applied usage across resume sections or multiple mentions."
+    elif BEGINNER_CUES.search(joined):
+        level, rank, rationale = "beginner", 1, "Evidence indicates introductory or foundational familiarity."
+    else:
+        level, rank, rationale = "beginner", 1, "Listed briefly without strong project or production context."
+
+    if cert_tier:
+        min_rank = TIER_TO_MIN_RANK.get(cert_tier, 2)
+        if rank < min_rank:
+            rank = min_rank
+            level = RANK_TO_PROFICIENCY[rank]
+            rationale = f"Verified by a {cert_tier}-level certification on resume."
+    return level, rank, rationale
 
 
 def _semantic_match_missing(
@@ -172,6 +337,7 @@ def _semantic_match_missing(
                     "proficiency_rationale": f"Semantic match (cosine {best_score:.2f}) to extracted phrase.",
                     "evidence": [snippet],
                     "source": "text",
+                    "sources": ["text"],
                 }
             )
     return matches
@@ -184,18 +350,31 @@ def extract_skills_from_text(
     sections: dict[str, str] | None = None,
     source: str = "text",
     use_semantic: bool = False,
+    certifications: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], str]:
     """Extract strictly evidence-backed skills matching the canonical catalog."""
     _, nlp_engine = get_spacy_nlp()
     if not text or not text.strip():
         return [], nlp_engine
 
+    # Map recognized certification tiers by canonical skill name.
+    cert_tier_by_skill: dict[str, str] = {}
+    cert_evidence_by_skill: dict[str, str] = {}
+    tier_order = {"foundational": 1, "associate": 2, "professional": 3}
+    for cert in certifications or []:
+        sn = cert.get("skill_normalized_name")
+        if not sn:
+            continue
+        prev = cert_tier_by_skill.get(sn)
+        if prev is None or tier_order.get(cert["tier"], 0) > tier_order.get(prev, 0):
+            cert_tier_by_skill[sn] = cert["tier"]
+            cert_evidence_by_skill[sn] = f"Certification: {cert['name']}"
+
     extracted: list[dict[str, Any]] = []
     unmatched: list[dict[str, Any]] = []
 
     for skill in catalog_skills:
         norm = skill["normalized_name"]
-        # Canonical name match (case-sensitive only for ultra-short ambiguous acronyms/words like "Go").
         name_term = skill["name"]
         if norm in AMBIGUOUS_SHORT_TERMS and len(norm) <= 2:
             name_pattern = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(name_term)}(?![A-Za-z0-9_+#])")
@@ -203,29 +382,38 @@ def extract_skills_from_text(
             name_pattern = _term_pattern(name_term)
 
         count, evidence = _find_evidence_lines(text, name_pattern)
-        match_type = "exact"
-        confidence = 1.0
+        match_type = "exact" if count > 0 else "alias"
+        confidence = 1.0 if count > 0 else 0.95
 
-        if count == 0:
-            for alias in skill.get("aliases", []):
-                alias_clean = alias.strip()
-                if not alias_clean:
-                    continue
-                if alias_clean.lower() in AMBIGUOUS_SHORT_TERMS and len(alias_clean) <= 2:
-                    # Require exact uppercase/title match for 2-letter aliases to avoid false positives.
-                    alias_pattern = re.compile(
-                        rf"(?<![A-Za-z0-9_]){re.escape(alias_clean.upper())}(?![A-Za-z0-9_+#])"
-                    )
-                else:
-                    alias_pattern = _term_pattern(alias_clean)
-                a_count, a_evidence = _find_evidence_lines(text, alias_pattern)
-                if a_count > 0:
-                    count += a_count
-                    for snippet in a_evidence:
-                        if snippet not in evidence and len(evidence) < 3:
-                            evidence.append(snippet)
+        # Always check aliases too so abbreviations like "DSA" add occurrences & evidence
+        # alongside canonical mentions like "Data Structures & Algorithms".
+        for alias in skill.get("aliases", []):
+            alias_clean = alias.strip()
+            if not alias_clean:
+                continue
+            if alias_clean.lower() in AMBIGUOUS_SHORT_TERMS and len(alias_clean) <= 2:
+                alias_pattern = re.compile(
+                    rf"(?<![A-Za-z0-9_]){re.escape(alias_clean.upper())}(?![A-Za-z0-9_+#])"
+                )
+            else:
+                alias_pattern = _term_pattern(alias_clean)
+            a_count, a_evidence = _find_evidence_lines(text, alias_pattern)
+            if a_count > 0:
+                if count == 0:
                     match_type = "alias"
                     confidence = 0.95
+                count += a_count
+                for snippet in a_evidence:
+                    if snippet not in evidence and len(evidence) < 4:
+                        evidence.append(snippet)
+
+        cert_tier = cert_tier_by_skill.get(norm)
+        if cert_tier and count == 0:
+            count = 1
+            match_type = "exact"
+            confidence = 1.0
+        if cert_tier and cert_evidence_by_skill[norm] not in evidence:
+            evidence.insert(0, cert_evidence_by_skill[norm])
 
         if count > 0:
             level, rank, rationale = _estimate_proficiency(
@@ -233,6 +421,7 @@ def extract_skills_from_text(
                 evidence=evidence,
                 sections=sections,
                 normalized_name=norm,
+                cert_tier=cert_tier,
             )
             extracted.append(
                 {
@@ -245,8 +434,9 @@ def extract_skills_from_text(
                     "proficiency_level": level,
                     "proficiency_score": rank,
                     "proficiency_rationale": rationale,
-                    "evidence": evidence,
+                    "evidence": evidence[:4],
                     "source": source,
+                    "sources": [source],
                 }
             )
         else:
@@ -256,6 +446,7 @@ def extract_skills_from_text(
         sem_matches = _semantic_match_missing(text, unmatched)
         for item in sem_matches:
             item["source"] = source
+            item["sources"] = [source]
             extracted.append(item)
 
     extracted.sort(key=lambda item: (-item["confidence"], -item["occurrences"], item["skill_name"].lower()))
@@ -357,23 +548,35 @@ def merge_profile_and_resume_skills(
     resume_skills: list[dict[str, Any]],
     profile_skill_names: list[str],
     catalog_skills: list[dict[str, Any]],
+    assessment_skill_scores: dict[str, float] | None = None,
 ) -> list[dict[str, Any]]:
-    """Merge resume-extracted skills with self-reported profile skills, preserving provenance."""
+    """Merge resume-extracted, profile, and verified assessment skills without duplicates."""
     catalog_by_norm = {s["normalized_name"]: s for s in catalog_skills}
     alias_to_norm = {
         normalize_name(alias): s["normalized_name"]
         for s in catalog_skills
         for alias in s.get("aliases", [])
     }
-    merged: dict[str, dict[str, Any]] = {
-        item["normalized_name"]: {**item} for item in resume_skills
-    }
+
+    def _canonical(raw: str) -> str:
+        norm = normalize_name(raw)
+        return norm if norm in catalog_by_norm else alias_to_norm.get(norm, norm)
+
+    merged: dict[str, dict[str, Any]] = {}
+    for item in resume_skills:
+        entry = {**item, "sources": list(item.get("sources") or [item.get("source", "resume")])}
+        merged[item["normalized_name"]] = entry
 
     for raw in profile_skill_names:
-        norm = normalize_name(raw)
-        canonical_norm = norm if norm in catalog_by_norm else alias_to_norm.get(norm, norm)
+        if not raw or not raw.strip():
+            continue
+        canonical_norm = _canonical(raw)
         if canonical_norm in merged:
-            merged[canonical_norm]["source"] = "both"
+            if "profile" not in merged[canonical_norm]["sources"]:
+                merged[canonical_norm]["sources"].append("profile")
+            merged[canonical_norm]["evidence"] = list(
+                dict.fromkeys([*merged[canonical_norm].get("evidence", []), "Listed in user profile skills."])
+            )[:4]
             continue
         catalog_entry = catalog_by_norm.get(canonical_norm)
         merged[canonical_norm] = {
@@ -388,7 +591,55 @@ def merge_profile_and_resume_skills(
             "proficiency_rationale": "Self-reported on user profile (not verified from resume text).",
             "evidence": ["Listed in user profile skills."],
             "source": "profile",
+            "sources": ["profile"],
         }
+
+    # Incorporate verified skill assessment attempts (only skills scoring >= 40% count as demonstrated).
+    for raw_skill, pct in (assessment_skill_scores or {}).items():
+        if pct < 40.0:
+            continue
+        canonical_norm = _canonical(raw_skill)
+        a_rank = 4 if pct >= 85.0 else (3 if pct >= 65.0 else 2)
+        a_level = RANK_TO_PROFICIENCY[a_rank]
+        a_evidence = f"Scored {round(pct, 1)}% on skill assessment."
+        if canonical_norm in merged:
+            entry = merged[canonical_norm]
+            if "assessment" not in entry["sources"]:
+                entry["sources"].append("assessment")
+            if a_evidence not in entry["evidence"]:
+                entry["evidence"] = [*entry["evidence"], a_evidence][:4]
+            if a_rank > entry["proficiency_score"]:
+                entry["proficiency_score"] = a_rank
+                entry["proficiency_level"] = a_level
+                entry["proficiency_rationale"] = a_evidence
+        else:
+            catalog_entry = catalog_by_norm.get(canonical_norm)
+            merged[canonical_norm] = {
+                "skill_name": catalog_entry["name"] if catalog_entry else raw_skill.strip(),
+                "normalized_name": canonical_norm,
+                "category": catalog_entry["category"] if catalog_entry else "Core CS & Soft Skills",
+                "match_type": "exact",
+                "confidence": 0.95,
+                "occurrences": 1,
+                "proficiency_level": a_level,
+                "proficiency_score": a_rank,
+                "proficiency_rationale": a_evidence,
+                "evidence": [a_evidence],
+                "source": "assessment",
+                "sources": ["assessment"],
+            }
+
+    # Set legacy `source` field cleanly from `sources` for full backward compatibility.
+    for entry in merged.values():
+        srcs = entry["sources"]
+        if "resume" in srcs and "profile" in srcs:
+            entry["source"] = "both"
+        elif "resume" in srcs:
+            entry["source"] = "resume"
+        elif "profile" in srcs:
+            entry["source"] = "profile"
+        elif "assessment" in srcs:
+            entry["source"] = "assessment"
 
     result = list(merged.values())
     result.sort(key=lambda s: (-s["proficiency_score"], s["skill_name"].lower()))

@@ -15,6 +15,7 @@ from app.services.nlp_service import (
     PROFICIENCY_RANKS,
     RANK_TO_PROFICIENCY,
     analyze_job_description_text,
+    extract_certifications_from_text,
     extract_skills_from_text,
     merge_profile_and_resume_skills,
 )
@@ -56,6 +57,63 @@ async def _load_user_profile_skills(db: AsyncDatabase, user_id: str) -> list[str
     return list(profile.get("skills", []))
 
 
+async def _load_best_assessment_scores(db: AsyncDatabase, user_id: str) -> dict[str, float]:
+    """Return the user's highest verified percentage per skill across assessment attempts."""
+    attempts = (
+        await db[Collections.PROGRESS_RECORDS]
+        .find({"user_id": user_id, "record_type": "assessment_attempt"})
+        .to_list(length=100)
+    )
+    best: dict[str, float] = {}
+    for attempt in attempts:
+        for skill_name, score in (attempt.get("skill_scores") or {}).items():
+            try:
+                pct = float(score)
+            except (TypeError, ValueError):
+                continue
+            if skill_name not in best or pct > best[skill_name]:
+                best[skill_name] = pct
+    return best
+
+
+async def resolve_user_skills_with_context(
+    db: AsyncDatabase,
+    *,
+    user_id: str,
+    resume_id: str | None = None,
+    include_profile_skills: bool = True,
+    use_semantic: bool = False,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return (resolved_user_skills, catalog_skills, certifications) preserving full provenance."""
+    catalog_skills = await load_catalog_skills(db)
+    resume_skills: list[dict[str, Any]] = []
+    certifications: list[dict[str, Any]] = []
+
+    if resume_id:
+        resume = await _load_owned_resume(db, user_id=user_id, resume_id=resume_id)
+        extracted_text = resume.get("extracted_text", "")
+        sections = (resume.get("parsed_data") or {}).get("sections") or {}
+        certifications = extract_certifications_from_text(extracted_text)
+        resume_skills, _ = extract_skills_from_text(
+            extracted_text,
+            catalog_skills,
+            sections=sections,
+            source="resume",
+            use_semantic=use_semantic,
+            certifications=certifications,
+        )
+
+    assessment_scores = await _load_best_assessment_scores(db, user_id)
+    profile_skills = await _load_user_profile_skills(db, user_id) if include_profile_skills else []
+    merged = merge_profile_and_resume_skills(
+        resume_skills,
+        profile_skills,
+        catalog_skills,
+        assessment_skill_scores=assessment_scores,
+    )
+    return merged, catalog_skills, certifications
+
+
 async def resolve_user_skills(
     db: AsyncDatabase,
     *,
@@ -64,27 +122,15 @@ async def resolve_user_skills(
     include_profile_skills: bool = True,
     use_semantic: bool = False,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Return (resolved_user_skills, catalog_skills) preserving resume/profile provenance."""
-    catalog_skills = await load_catalog_skills(db)
-    resume_skills: list[dict[str, Any]] = []
-
-    if resume_id:
-        resume = await _load_owned_resume(db, user_id=user_id, resume_id=resume_id)
-        extracted_text = resume.get("extracted_text", "")
-        sections = (resume.get("parsed_data") or {}).get("sections") or {}
-        resume_skills, _ = extract_skills_from_text(
-            extracted_text,
-            catalog_skills,
-            sections=sections,
-            source="resume",
-            use_semantic=use_semantic,
-        )
-
-    if include_profile_skills:
-        profile_skills = await _load_user_profile_skills(db, user_id)
-        return merge_profile_and_resume_skills(resume_skills, profile_skills, catalog_skills), catalog_skills
-
-    return resume_skills, catalog_skills
+    """Return (resolved_user_skills, catalog_skills) preserving resume/profile/assessment provenance."""
+    skills, catalog, _ = await resolve_user_skills_with_context(
+        db,
+        user_id=user_id,
+        resume_id=resume_id,
+        include_profile_skills=include_profile_skills,
+        use_semantic=use_semantic,
+    )
+    return skills, catalog
 
 
 async def extract_skills_endpoint_service(
@@ -103,10 +149,12 @@ async def extract_skills_endpoint_service(
         resume = await _load_owned_resume(db, user_id=user_id, resume_id=resume_id)
         source_text = resume.get("extracted_text", "")
         sections = (resume.get("parsed_data") or {}).get("sections") or {}
+        certs = extract_certifications_from_text(source_text)
         source_type = "resume"
     else:
         source_text = text or ""
         sections = None
+        certs = extract_certifications_from_text(source_text)
         source_type = "text"
 
     skills, nlp_engine = extract_skills_from_text(
@@ -115,6 +163,7 @@ async def extract_skills_endpoint_service(
         sections=sections,
         source=source_type,
         use_semantic=use_semantic,
+        certifications=certs,
     )
     categories: dict[str, list[str]] = {}
     for skill in skills:
@@ -241,11 +290,15 @@ def compute_skill_gap(
             current_level = None
             level_gap = req_rank
             source = None
+            sources: list[str] = []
+            evidence: list[str] = []
             cat_entry["missing"] += 1
         else:
             current_level = user_skill["proficiency_level"]
             user_rank = PROFICIENCY_RANKS.get(current_level, 1)
             source = user_skill.get("source")
+            sources = list(user_skill.get("sources") or ([source] if source else []))
+            evidence = list(user_skill.get("evidence") or [])[:2]
             if user_rank >= req_rank:
                 status = "matched"
                 ratio = 1.0
@@ -282,6 +335,8 @@ def compute_skill_gap(
             "level_gap": level_gap,
             "priority_score": priority,
             "source": source,
+            "sources": sources,
+            "evidence": evidence,
         }
         if status == "matched":
             matched.append(item)
@@ -355,6 +410,7 @@ def serialize_analysis(doc: dict[str, Any], history_id: str | None = None) -> di
         "partial_skills": doc["partial_skills"],
         "missing_skills": doc["missing_skills"],
         "category_breakdown": doc["category_breakdown"],
+        "certifications": doc.get("certifications", []),
         "created_at": doc["created_at"],
     }
 
@@ -375,7 +431,7 @@ async def run_skill_gap_analysis(
     if not resume_id and not include_profile_skills:
         raise BadRequestError("Provide a 'resume_id' or enable 'include_profile_skills'.")
 
-    user_skills, catalog_skills = await resolve_user_skills(
+    user_skills, catalog_skills, certifications = await resolve_user_skills_with_context(
         db,
         user_id=user_id,
         resume_id=resume_id,
@@ -417,6 +473,7 @@ async def run_skill_gap_analysis(
         "job_role_id": target_role_id,
         "job_role_name": target_role_name,
         "target_source": target_source,
+        "certifications": certifications,
         **result,
         "created_at": now,
     }
@@ -469,7 +526,7 @@ async def compare_career_roles(
     if len(unique_ids) < 2:
         raise BadRequestError("Select at least 2 distinct job roles to compare.")
 
-    user_skills, catalog_skills = await resolve_user_skills(
+    user_skills, catalog_skills, certifications = await resolve_user_skills_with_context(
         db,
         user_id=user_id,
         resume_id=resume_id,
