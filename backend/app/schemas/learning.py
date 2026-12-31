@@ -104,6 +104,9 @@ class CourseResponse(BaseModel):
     is_free: bool
     rating: float
     matched_gap_skills: list[str] = Field(default_factory=list)
+    recommendation_reason: str | None = None
+    gap_type: Literal["missing_required", "missing_preferred", "upgrade_proficiency"] | None = None
+    difficulty_fit: Literal["matched", "stretch", "foundational"] | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -133,6 +136,16 @@ class AssessmentCreateRequest(BaseModel):
     questions: list[AssessmentQuestionInput] = Field(..., min_length=1, max_length=50)
 
 
+class AssessmentUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=3, max_length=160)
+    description: str | None = Field(default=None, min_length=10, max_length=1000)
+    job_role_id: str | None = None
+    job_role_slug: str | None = None
+    difficulty: DifficultyLevel | None = None
+    duration_minutes: int | None = Field(default=None, ge=1, le=180)
+    questions: list[AssessmentQuestionInput] | None = Field(default=None, min_length=1, max_length=50)
+
+
 class AssessmentSummaryResponse(BaseModel):
     id: str
     slug: str
@@ -148,6 +161,14 @@ class AssessmentSummaryResponse(BaseModel):
 
 class AssessmentDetailResponse(AssessmentSummaryResponse):
     questions: list[AssessmentQuestionPublic]
+
+
+class AssessmentQuestionAdmin(AssessmentQuestionInput):
+    index: int
+
+
+class AssessmentAdminDetailResponse(AssessmentSummaryResponse):
+    questions: list[AssessmentQuestionAdmin]
 
 
 class AssessmentSubmitRequest(BaseModel):

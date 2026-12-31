@@ -62,7 +62,14 @@ def _serialize_roadmap(doc: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def serialize_course(doc: dict[str, Any], matched_gap_skills: list[str] | None = None) -> dict[str, Any]:
+def serialize_course(
+    doc: dict[str, Any],
+    matched_gap_skills: list[str] | None = None,
+    *,
+    recommendation_reason: str | None = None,
+    gap_type: str | None = None,
+    difficulty_fit: str | None = None,
+) -> dict[str, Any]:
     return {
         "id": str(doc["_id"]),
         "title": doc["title"],
@@ -76,6 +83,9 @@ def serialize_course(doc: dict[str, Any], matched_gap_skills: list[str] | None =
         "is_free": bool(doc.get("is_free", False)),
         "rating": float(doc.get("rating", 4.5)),
         "matched_gap_skills": matched_gap_skills or [],
+        "recommendation_reason": recommendation_reason,
+        "gap_type": gap_type,
+        "difficulty_fit": difficulty_fit,
         "created_at": doc["created_at"],
         "updated_at": doc["updated_at"],
     }
@@ -299,6 +309,26 @@ async def list_courses(
     return [serialize_course(d) for d in docs], meta
 
 
+def _is_redundant_cert_course(course: dict[str, Any], certifications: list[dict[str, Any]]) -> bool:
+    """Skip beginner certification/foundation courses when the user already earned that certification."""
+    if not certifications or course.get("difficulty") != "beginner":
+        return False
+    title_lower = (course.get("title") or "").lower()
+    desc_lower = (course.get("description") or "").lower()
+    for cert in certifications:
+        cert_name = (cert.get("name") or "").lower()
+        cert_skill = (cert.get("skill_normalized_name") or "").lower()
+        # Check exact certification keyword overlap (e.g., "aws cloud practitioner" / "aws certified cloud practitioner").
+        if "cloud practitioner" in cert_name and "cloud practitioner" in title_lower:
+            return True
+        if cert_skill and cert_skill in title_lower and any(
+            kw in title_lower or kw in desc_lower
+            for kw in ("foundation", "fundamentals", "practitioner", "getting started", "basics", "for beginners")
+        ):
+            return True
+    return False
+
+
 async def recommend_courses_for_analysis(
     db: AsyncDatabase,
     *,
@@ -307,28 +337,114 @@ async def recommend_courses_for_analysis(
     limit: int = 10,
 ) -> list[dict[str, Any]]:
     analysis = await get_owned_analysis(db, user_id=user_id, analysis_id=analysis_id)
-    gap_items = analysis.get("missing_skills", []) + analysis.get("partial_skills", [])
-    priority_by_norm = {
-        item["normalized_name"]: (item["priority_score"], item["skill_name"])
-        for item in gap_items
-    }
-    if not priority_by_norm:
-        top_courses = await db[Collections.COURSES].find({}).sort("rating", DESCENDING).limit(limit).to_list(length=limit)
-        return [serialize_course(c) for c in top_courses]
+    role_name = analysis.get("job_role_name", "your target role")
+    missing_items = list(analysis.get("missing_skills", []))
+    partial_items = list(analysis.get("partial_skills", []))
+    already_matched_norms = {item["normalized_name"] for item in analysis.get("matched_skills", [])}
+    certifications = list(analysis.get("certifications", []))
+
+    gap_by_norm: dict[str, dict[str, Any]] = {}
+    for item in missing_items:
+        gap_by_norm[item["normalized_name"]] = item
+    for item in partial_items:
+        gap_by_norm[item["normalized_name"]] = item
+
+    # Never recommend unrelated catalog courses when the user already meets all role requirements.
+    if not gap_by_norm:
+        return []
+
+    difficulty_rank = {"beginner": 1, "intermediate": 2, "advanced": 3}
+    prof_rank = {"beginner": 1, "intermediate": 2, "advanced": 3, "expert": 4}
 
     all_courses = await db[Collections.COURSES].find({}).to_list(length=300)
-    scored: list[tuple[float, float, dict[str, Any], list[str]]] = []
+    scored: list[tuple[float, float, dict[str, Any], list[str], str, str, str]] = []
     for course in all_courses:
-        tags = set(course.get("skill_tags", []))
-        matched_norms = tags & set(priority_by_norm.keys())
-        if not matched_norms:
+        if _is_redundant_cert_course(course, certifications):
             continue
-        score = sum(priority_by_norm[norm][0] for norm in matched_norms)
-        matched_names = sorted(priority_by_norm[norm][1] for norm in matched_norms)
-        scored.append((score, float(course.get("rating", 0.0)), course, matched_names))
+
+        tags = set(course.get("skill_tags", []))
+        primary_tag = course["skill_tags"][0] if course.get("skill_tags") else None
+        gap_tag_matches = tags & set(gap_by_norm.keys())
+        if not gap_tag_matches:
+            continue
+
+        course_diff = course.get("difficulty", "beginner")
+        c_rank = difficulty_rank.get(course_diff, 1)
+
+        # Skip beginner courses whose only matching gaps are partial skills already at intermediate+.
+        relevant_norms: list[str] = []
+        for norm in gap_tag_matches:
+            gap = gap_by_norm[norm]
+            if gap["status"] == "partial" and course_diff == "beginner":
+                curr_rank = prof_rank.get(gap.get("current_level") or "beginner", 1)
+                if curr_rank >= 2:
+                    continue
+            relevant_norms.append(norm)
+
+        if not relevant_norms:
+            continue
+
+        # Require genuine topical relevance: either the course's primary topic is a gap
+        # or at least half of its skill tags address actual role gaps.
+        relevance_ratio = len(relevant_norms) / max(1, len(tags))
+        primary_is_gap = primary_tag in relevant_norms if primary_tag else False
+        if not primary_is_gap and relevance_ratio < 0.5:
+            continue
+
+        # Favor courses focused on actual gaps rather than mostly covering already-matched skills.
+        already_matched_overlap = len(tags & already_matched_norms)
+
+        score = 0.0
+        primary_gap: dict[str, Any] | None = None
+        for norm in relevant_norms:
+            gap = gap_by_norm[norm]
+            w = float(gap.get("priority_score", 1.0))
+            if gap["status"] == "missing":
+                fit_bonus = 1.15 if c_rank <= 2 else 0.85
+            else:
+                req_rank = min(3, prof_rank.get(gap.get("required_level", "intermediate"), 2))
+                fit_bonus = 1.2 if c_rank >= req_rank else 0.7
+            score += w * fit_bonus
+            if primary_gap is None or w > float(primary_gap.get("priority_score", 0.0)):
+                primary_gap = gap
+
+        # Boost focused courses and gently penalize overlap with skills already mastered.
+        score *= 0.65 + (0.35 * relevance_ratio)
+        if already_matched_overlap > 0:
+            score *= max(0.7, 1.0 - 0.1 * already_matched_overlap)
+
+        assert primary_gap is not None
+        matched_names = sorted(gap_by_norm[n]["skill_name"] for n in relevant_norms)
+        req_or_pref = "required" if primary_gap.get("is_required") else "preferred"
+
+        if primary_gap["status"] == "missing":
+            gap_type = "missing_required" if primary_gap.get("is_required") else "missing_preferred"
+            reason = (
+                f"Addresses missing {req_or_pref} skill {', '.join(matched_names)} "
+                f"(target: {primary_gap.get('required_level', 'intermediate')}) for {role_name}."
+            )
+            diff_fit = "foundational" if c_rank == 1 else "matched"
+        else:
+            gap_type = "upgrade_proficiency"
+            reason = (
+                f"Helps advance {primary_gap['skill_name']} from {primary_gap.get('current_level', 'beginner')} "
+                f"to {primary_gap.get('required_level', 'intermediate')} for {role_name}."
+            )
+            diff_fit = "matched" if c_rank >= 2 else "stretch"
+
+        scored.append((score, float(course.get("rating", 0.0)), course, matched_names, reason, gap_type, diff_fit))
 
     scored.sort(key=lambda item: (-item[0], -item[1], item[2]["title"]))
-    return [serialize_course(course, matched_names) for _, _, course, matched_names in scored[:limit]]
+    return [
+        serialize_course(
+            course,
+            matched_names,
+            recommendation_reason=reason,
+            gap_type=gap_type,
+            difficulty_fit=diff_fit,
+        )
+        for _, _, course, matched_names, reason, gap_type, diff_fit in scored[:limit]
+    ]
 
 
 async def create_course(
